@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · COW</title>
+<style>
+:root{font-family:"Inter","PingFang SC","Microsoft YaHei",sans-serif;color:#182a29;background:#f5f7f5;font-size:15px;line-height:1.55}
+*{box-sizing:border-box}body{margin:0}a{color:#166653;text-underline-offset:.2em}button,input,textarea,select{font:inherit}
+header{background:#fff;border-bottom:1px solid #d9e1da}.bar,main{width:min(940px,calc(100% - 40px));margin:auto}.bar{min-height:70px;display:flex;align-items:center;gap:50px}
+.brand{font-weight:800;font-size:1.4rem;letter-spacing:-.05em;text-decoration:none;color:#174f42}
+nav{display:flex;align-self:stretch;gap:24px}nav a{display:grid;align-items:center;border-bottom:3px solid transparent;padding-top:3px;color:#52635d;text-decoration:none}
+nav a[aria-current]{color:#135845;border-color:#247659;font-weight:650}
+main{padding:48px 0 70px}.heading,.actions,.row{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.heading{margin-bottom:24px}h1,h2,p{margin:0}h1{font-size:clamp(1.65rem,4vw,2.2rem);letter-spacing:-.045em;line-height:1.25}h2{font-size:1.12rem}
+.panel,.notice{background:#fff;border:1px solid #d6dfd8;border-radius:12px}.notice{padding:12px 18px;margin-bottom:18px;background:#f0f5ee}.notice a{margin-left:.6em}
+.panel{overflow:hidden}.form{max-width:680px;padding:26px;display:grid;gap:20px}.fields{display:grid;grid-template-columns:2fr 1fr;gap:18px}
+label,.label{display:block;font-weight:600;margin-bottom:6px}.hint,.empty{color:#53635c}.hint{font-size:.9rem;margin:5px 0 0}
+input:not([type=checkbox]),textarea,select{width:100%;background:#fff;border:1px solid #aab8ae;border-radius:6px;padding:9px 11px;color:inherit}
+textarea,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.92rem}textarea{min-height:95px;resize:vertical}
+.button,button{border:1px solid #23634e;border-radius:7px;background:#205e49;color:white;padding:8px 15px;font-weight:600;text-decoration:none;cursor:pointer}
+a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #3983ac;outline-offset:3px}
+.actions{justify-content:flex-start}.heading .actions{flex-wrap:wrap}.fields input,.form select{min-width:0}.form select{max-width:100%}.remote{overflow-wrap:anywhere}.secondary{background:white;color:#205e49}.buttons{display:flex;gap:10px;flex-wrap:wrap}.actions a{padding:6px}.empty{padding:30px;text-align:center}
+table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:14px 20px;border-bottom:1px solid #e0e6e0;overflow-wrap:anywhere}th{background:#f4f7f3;font-size:.88rem;font-weight:550;color:#4f6057}tr:last-child td{border:0}td:first-child{font-weight:650}td:last-child{text-align:right}
+.sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.row{align-items:baseline;padding:9px 0;border-bottom:1px solid #e0e6e0}.row span{overflow-wrap:anywhere}.row label{font-weight:400;font-size:.9rem;flex:none;margin:0}
+.danger{max-width:680px;margin-top:20px;padding:15px 22px}.danger summary{color:#913b33;cursor:pointer}.danger form{margin-top:14px}.danger button{background:#94362e;border-color:#94362e}
+@media(max-width:580px){.bar,main{width:calc(100% - 28px)}.bar{min-height:58px;gap:28px}main{padding:28px 0 44px}.form{padding:18px}.fields{grid-template-columns:1fr}.heading{margin-bottom:18px}.heading{align-items:flex-start;flex-wrap:wrap}.buttons a{padding:7px 10px}th,td{padding:12px 8px}table{font-size:.9rem}}
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/">COW</a><nav aria-label="代理管理"><a href="/" {{if ne .View "account"}}aria-current="page"{{end}}>地区分组</a><a href="/account" {{if eq .View "account"}}aria-current="page"{{end}}>访问账号</a></nav></div></header>
+<main>
+<div class="heading"><h1>{{.Title}}</h1>{{if eq .View "groups"}}<div class="buttons"><a class="button secondary" href="/chain">连接远端分组</a><a class="button" href="/new">新增分组</a></div>{{end}}</div>
+{{if .Message}}<p class="notice" role="status">{{.Message}}</p>{{end}}
+{{if eq .View "groups"}}
+  {{if not .Username}}<p class="notice">启用代理访问需要共享账号和密码。<a href="/account">设置账号</a></p>{{end}}
+  <div class="panel">{{if .Groups}}
+    <table aria-label="地区分组"><thead><tr><th scope="col">地区</th><th scope="col">监听端口</th><th scope="col">上游</th><th scope="col"><span class="sr">操作</span></th></tr></thead>
+    <tbody>{{range .Groups}}<tr><td>{{.Name}}</td><td class="mono">{{.Port}}</td><td>{{if .Chain}}远端 · {{.Chain.GroupName}}{{else}}{{len .Upstreams}} 个节点{{end}}</td><td><a href="/edit?id={{.ID}}" aria-label="编辑{{.Name}}分组">编辑</a></td></tr>{{end}}</tbody></table>
+  {{else}}<p class="empty">尚未配置地区分组</p>{{end}}</div>
+{{else if eq .View "account"}}
+  <form class="panel form" method="post" action="/account">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <p>所有地区的 HTTP 和 SOCKS5 代理共用此账号。</p>
+    <div><label for="username">代理用户名</label><input id="username" name="username" value="{{.Username}}" required maxlength="255" autocomplete="off"></div>
+    <div><label for="password">{{if .Username}}新代理密码{{else}}代理密码{{end}}</label><input id="password" name="password" type="password" required maxlength="255" autocomplete="new-password"></div>
+    <div class="actions"><button>保存账号</button></div>
+  </form>
+{{else if eq .View "discover"}}
+  <form class="panel form" method="post" action="/discover">
+    <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
+    <div><label for="api">远端管理 API 地址</label><input type="url" id="api" name="api" value="{{.APIURL}}" placeholder="https://b.example.com/api/v1/groups" required></div>
+    <div><label for="remote-admin-password">远端后台密码</label><input type="password" id="remote-admin-password" name="admin-password" autocomplete="off" required aria-describedby="admin-hint"><p class="hint" id="admin-hint">使用远端 admin 账号读取目录。此密码仅用于本次读取。</p></div>
+    <div class="actions"><button>读取地区和节点</button><a href="{{if .Group.ID}}/edit?id={{.Group.ID}}{{else}}/{{end}}">取消</a></div>
+  </form>
+{{else if eq .View "chain"}}
+  <form class="panel form" method="post" action="/save-chain">
+    <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
+    <div><p class="remote"><span class="mono">{{.APIURL}}</span></p><a href="/chain{{if .Group.ID}}?id={{.Group.ID}}{{end}}">重新读取远端目录</a></div>
+    <div><label for="route">远端地区和节点策略</label><select name="route" id="route" required>
+      <option value="">请选择</option>
+      {{range .Routes}}<optgroup label="{{.Name}}">{{range .Options}}<option value="{{.Value}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
+    </select></div>
+    <div class="fields">
+      <div><label for="name">本地分组名称</label><input id="name" name="name" placeholder="默认使用远端地区名称" value="{{.Group.Name}}"></div>
+      <div><label for="port">本地监听端口</label><input id="port" name="port" type="number" min="1" max="65535" value="{{if .Group.Port}}{{.Group.Port}}{{end}}" required></div>
+    </div>
+    <div><label for="proxy-host">远端代理主机</label><input id="proxy-host" name="proxy-host" value="{{.ProxyHost}}" placeholder="默认使用管理 API 的主机" aria-describedby="host-hint"><p class="hint" id="host-hint">端口取自所选地区。</p></div>
+    <div class="fields">
+      <div><label for="proxy-user">远端代理用户名</label><input id="proxy-user" name="proxy-user" value="{{.ProxyUser}}" autocomplete="off" required></div>
+      <div><label for="proxy-password">远端代理密码</label><input id="proxy-password" name="proxy-password" type="password" autocomplete="off" {{if .HasPassword}}placeholder="保留当前密码"{{else}}required{{end}}></div>
+    </div>
+    {{if and .Group.ID (not .Group.Chain)}}<p class="notice">保存后将用所选远端分组替换当前的 {{len .Group.Upstreams}} 个本地上游。</p>{{end}}
+    <div class="actions"><button>保存链式分组</button><a href="/">取消</a></div>
+  </form>
+{{else if eq .View "edit"}}
+  <form class="panel form" method="post" action="/save">
+    <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
+    <div class="fields">
+      <div><label for="name">IP 所属地区</label><input id="name" name="name" placeholder="例如香港" value="{{.Group.Name}}" required></div>
+      <div><label for="port">监听端口</label><input id="port" name="port" type="number" min="1" max="65535" value="{{if .Group.Port}}{{.Group.Port}}{{end}}" required aria-describedby="port-hint"><p id="port-hint" class="hint">HTTP 和 SOCKS5 共用。</p></div>
+    </div>
+    {{if .Nodes}}<div><h2>已配置的上游</h2>{{range .Nodes}}<div class="row"><span class="mono">{{.Address}}</span><label><input type="checkbox" name="remove" value="{{.Index}}" {{if .Removed}}checked{{end}} aria-label="移除 {{.Address}}">移除</label></div>{{end}}</div>{{end}}
+    <div><label for="upstreams">{{if .Nodes}}追加上游代理{{else}}上游代理{{end}}</label><textarea id="upstreams" name="upstreams" autocomplete="off" spellcheck="false" aria-describedby="nodes-hint" {{if not .Nodes}}required{{end}} placeholder="socks5://host:1080&#10;http://user:pass@host:8080"></textarea><p class="hint" id="nodes-hint">每行一个地址，至少保留一个上游。</p></div>
+    <div class="actions"><button>保存分组</button><a href="/">取消</a>{{if .Group.ID}}<a href="/chain?id={{.Group.ID}}">改用远端分组</a>{{end}}</div>
+  </form>
+{{else}}<a href="/">返回地区分组</a>{{end}}
+  {{if and .Group.ID (or (eq .View "edit") (eq .View "chain"))}}<details class="panel danger"><summary>删除分组</summary><form method="post" action="/delete">
+    <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
+    <p>删除后，端口 {{.Group.Port}} 将停止接受新连接。</p><div style="margin-top:12px"><button>确认删除{{.Group.Name}}分组</button></div>
+  </form></details>{{end}}
+
+</main>
+</body>
+</html>

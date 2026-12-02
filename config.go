@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 )
 
 const (
-	version               = "1.0.7"
+	version               = "1.0.8"
 	defaultListenAddr     = "127.0.0.1:7777"
 	defaultEstimateTarget = "example.com"
 )
@@ -42,15 +43,20 @@ var defaultTunnelAllowedPort = []string{
 }
 
 type Config struct {
-	RcFile            string          // config file
-	LogFile           string          // path for log file
-	Capture           bool            // save HTTP/WebSocket traffic to CaptureDir
-	CaptureDir        string          // directory for traffic logs and generated CA files
-	CaptureDomainFile string          // newline-separated domain whitelist
-	Plugin            string          // optional HTTP plugin module
-	PluginDBFile      string          // SQLite output for the HTTP plugin
-	AlwaysProxy       bool            // whether we should alwyas use parent proxy
-	LoadBalance       LoadBalanceMode // select load balance mode
+	RcFile             string // config file
+	LogFile            string // path for log file
+	Capture            bool   // save HTTP/WebSocket traffic to CaptureDir
+	CaptureDir         string // directory for traffic logs and generated CA files
+	CaptureDomainFile  string // newline-separated domain whitelist
+	Plugin             string // optional HTTP plugin module
+	PluginDBFile       string // SQLite output for the HTTP plugin
+	GroupMode          bool   // serve region groups managed through the web UI
+	GroupDBFile        string
+	GroupAdminAddr     string
+	GroupAdminPassword string
+	GroupBindIP        string
+	AlwaysProxy        bool            // whether we should alwyas use parent proxy
+	LoadBalance        LoadBalanceMode // select load balance mode
 
 	TunnelAllowedPort map[string]bool // allowed ports to create tunnel
 
@@ -106,6 +112,11 @@ func initConfig(rcFile string) {
 	config.CaptureDir = path.Join(config.dir, "capture")
 	config.Plugin = ""
 	config.PluginDBFile = path.Join(config.dir, "plugins.sqlite3")
+	config.GroupMode = false
+	config.GroupDBFile = filepath.Join(filepath.Dir(rcFile), "groups.sqlite3")
+	config.GroupAdminAddr = "127.0.0.1:7780"
+	config.GroupAdminPassword = ""
+	config.GroupBindIP = "127.0.0.1"
 
 	config.DetectSSLErr = false
 	config.AlwaysProxy = false
@@ -143,21 +154,32 @@ func parseCmdLineConfig() *Config {
 	flag.BoolVar(&c.EstimateTimeout, "estimate", true, "enable/disable estimate timeout")
 	flag.BoolVar(&c.SampleConfig, "sample", false, "print sample config")
 	flag.BoolVar(&c.Systemd, "systemd", false, "print systemd config, depends on $GOPATH, $HOME")
+	flag.BoolVar(&c.GroupMode, "group", false, "run region group proxy mode")
+	flag.StringVar(&c.GroupDBFile, "group-db", "", "group SQLite database path")
+	flag.StringVar(&c.GroupAdminAddr, "group-admin", "", "group admin HTTP listen address (default 127.0.0.1:7780)")
+	flag.StringVar(&c.GroupBindIP, "group-bind", "", "IP for group proxy listeners (default 127.0.0.1)")
 	flag.Parse()
 
 	if c.PrintVer || c.SampleConfig || c.Systemd {
 		return &c
 	}
 
-	if c.RcFile == "" {
+	useDefaultRc := c.RcFile == ""
+	if useDefaultRc {
 		c.RcFile = getDefaultRcFile()
 	} else {
 		c.RcFile = expandTilde(c.RcFile)
 	}
+	c.GroupDBFile = expandTilde(c.GroupDBFile)
+	initConfig(c.RcFile)
 	if err := isFileExists(c.RcFile); err != nil {
+		if useDefaultRc && c.GroupMode && os.IsNotExist(err) {
+			c.RcFile = ""
+			overrideConfig(&config, &c)
+			return &c
+		}
 		Fatal("fail to get config file:", err)
 	}
-	initConfig(c.RcFile)
 
 	if listenAddr != "" {
 		configParser{}.ParseListen(listenAddr)
@@ -493,6 +515,12 @@ func (p configParser) ParsePluginDBFile(val string) {
 	config.PluginDBFile = expandTilde(val)
 }
 
+func (configParser) ParseGroupMode(val string)          { config.GroupMode = parseBool(val, "groupMode") }
+func (configParser) ParseGroupDBFile(val string)        { config.GroupDBFile = expandTilde(val) }
+func (configParser) ParseGroupAdminAddr(val string)     { config.GroupAdminAddr = val }
+func (configParser) ParseGroupAdminPassword(val string) { config.GroupAdminPassword = val }
+func (configParser) ParseGroupBindIP(val string)        { config.GroupBindIP = val }
+
 func (p configParser) ParseAddrInPAC(val string) {
 	configNeedUpgrade = true
 	arr := strings.Split(val, ",")
@@ -791,6 +819,9 @@ func parseConfig(rc string, override *Config) {
 	f.Close()
 
 	overrideConfig(&config, override)
+	if config.GroupMode {
+		return
+	}
 	checkConfig()
 
 	if configNeedUpgrade {
@@ -799,10 +830,22 @@ func parseConfig(rc string, override *Config) {
 }
 
 func upgradeConfig(rc string, lines []string) {
-	newrc := rc + ".upgrade"
-	f, err := os.Create(newrc)
+	info, err := os.Stat(rc)
+	if err != nil {
+		fmt.Println("can't stat config file:", err)
+		return
+	}
+	// The rc may contain passwords. Preserve its permissions on the replacement.
+	f, err := os.CreateTemp(filepath.Dir(rc), filepath.Base(rc)+".*.upgrade")
 	if err != nil {
 		fmt.Println("can't create upgraded config file")
+		return
+	}
+	newrc := f.Name()
+	defer os.Remove(newrc)
+	if err := f.Chmod(info.Mode().Perm()); err != nil {
+		f.Close()
+		fmt.Println("can't set upgraded config permissions:", err)
 		return
 	}
 
@@ -847,8 +890,15 @@ func upgradeConfig(rc string, lines []string) {
 			w.WriteString(line + newLine)
 		}
 	}
-	w.Flush()
-	f.Close() // Must close file before renaming, otherwise will fail on windows.
+	if err := w.Flush(); err != nil {
+		f.Close()
+		fmt.Println("can't write upgraded config:", err)
+		return
+	}
+	if err := f.Close(); err != nil {
+		fmt.Println("can't close upgraded config:", err)
+		return
+	}
 
 	// Rename new and old config file.
 	if err := os.Rename(rc, rc+"0.8"); err != nil {
@@ -886,6 +936,7 @@ func overrideConfig(oldconfig, override *Config) {
 	}
 
 	oldconfig.EstimateTimeout = override.EstimateTimeout
+	oldconfig.GroupMode = oldconfig.GroupMode || override.GroupMode
 }
 
 // Must call checkConfig before using config.

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"sync"
 	"syscall"
@@ -43,7 +45,18 @@ func main() {
 		return
 	}
 
-	parseConfig(cmdLineConfig.RcFile, cmdLineConfig)
+	if cmdLineConfig.RcFile != "" {
+		parseConfig(cmdLineConfig.RcFile, cmdLineConfig)
+	}
+	if config.GroupMode {
+		initLog()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := runGroupMode(ctx, config); err != nil {
+			Fatal("group:", err)
+		}
+		return
+	}
 
 	initSelfListenAddr()
 	initLog()
@@ -60,6 +73,7 @@ func main() {
 	initStat()
 
 	initParentPool()
+	go closeStaleServerConn(connPool.muxConn, muxConnHostPort)
 
 	/*
 		if *cpuprofile != "" {

@@ -25,11 +25,6 @@ var connPool = &ConnPool{
 
 const muxConnHostPort = "@muxConn"
 
-func init() {
-	// make sure hostPort here won't match any actual hostPort
-	go closeStaleServerConn(connPool.muxConn, muxConnHostPort)
-}
-
 func getConnFromChan(ch chan *serverConn) (sv *serverConn) {
 	for {
 		select {

@@ -336,7 +336,7 @@ func (c *clientConn) writeSocks5UserPassStatus(status byte) error {
 	return err
 }
 
-func (c *clientConn) authSocksUserPass() error {
+func (c *clientConn) authSocksUserPass(check func(user, password string) error) error {
 	var header [2]byte
 	if _, err := io.ReadFull(c.bufRd, header[:]); err != nil {
 		return err
@@ -361,55 +361,61 @@ func (c *clientConn) authSocksUserPass() error {
 		return err
 	}
 
-	au, ok := auth.user[string(user)]
-	if !ok || au.passwd != string(passwd) {
-		if err := c.writeSocks5UserPassStatus(0x01); err != nil {
-			return err
-		}
-		return errAuthRequired
-	}
-	if err := authPort(c, string(user), au); err != nil {
+	if err := check(string(user), string(passwd)); err != nil {
 		if writeErr := c.writeSocks5UserPassStatus(0x01); writeErr != nil {
 			return writeErr
 		}
 		return err
 	}
-	if err := c.writeSocks5UserPassStatus(0x00); err != nil {
-		return err
-	}
-	clientIP := c.remoteIP()
-	if clientIP != "" && auth.authed != nil {
-		auth.authed.add(clientIP)
-	}
-	return nil
+	return c.writeSocks5UserPassStatus(0x00)
 }
 
 func (c *clientConn) negotiateSocks5() error {
+	check := func(user, password string) error {
+		au, ok := auth.user[user]
+		if !ok || au.passwd != password {
+			return errAuthRequired
+		}
+		return authPort(c, user, au)
+	}
+	if len(auth.user) == 0 {
+		check = nil
+	}
+	method, err := c.selectSocks5Method(c.socksNoAuthAllowed, check)
+	if err == nil && method == socks5AuthUserPass && auth.authed != nil {
+		if ip := c.remoteIP(); ip != "" {
+			auth.authed.add(ip)
+		}
+	}
+	return err
+}
+
+func (c *clientConn) selectSocks5Method(allowNone func() bool, check func(string, string) error) (byte, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(c.bufRd, header[:]); err != nil {
-		return err
+		return socks5AuthNoAcceptable, err
 	}
 	if header[0] != socks5Version {
-		return newSocksRequestError(socks5StatusGeneralError, "unsupported socks version %d", header[0])
+		return socks5AuthNoAcceptable, newSocksRequestError(socks5StatusGeneralError, "unsupported socks version %d", header[0])
 	}
 	methods := make([]byte, int(header[1]))
 	if _, err := io.ReadFull(c.bufRd, methods); err != nil {
-		return err
+		return socks5AuthNoAcceptable, err
 	}
 
-	if c.socksNoAuthAllowed() && hasByte(methods, socks5AuthNone) {
-		return c.writeSocks5Method(socks5AuthNone)
+	if allowNone != nil && allowNone() && hasByte(methods, socks5AuthNone) {
+		return socks5AuthNone, c.writeSocks5Method(socks5AuthNone)
 	}
-	if len(auth.user) > 0 && hasByte(methods, socks5AuthUserPass) {
+	if check != nil && hasByte(methods, socks5AuthUserPass) {
 		if err := c.writeSocks5Method(socks5AuthUserPass); err != nil {
-			return err
+			return socks5AuthNoAcceptable, err
 		}
-		return c.authSocksUserPass()
+		return socks5AuthUserPass, c.authSocksUserPass(check)
 	}
 	if err := c.writeSocks5Method(socks5AuthNoAcceptable); err != nil {
-		return err
+		return socks5AuthNoAcceptable, err
 	}
-	return errAuthRequired
+	return socks5AuthNoAcceptable, errAuthRequired
 }
 
 func (c *clientConn) readSocks5Target(atyp byte) (host string, port uint16, err error) {
@@ -456,7 +462,7 @@ type socks5ParsedRequest struct {
 	hostPort string
 }
 
-func (c *clientConn) parseSocks5Request(r *Request) (req socks5ParsedRequest, err error) {
+func (c *clientConn) parseSocks5Request() (req socks5ParsedRequest, err error) {
 	var header [4]byte
 	if _, err = io.ReadFull(c.bufRd, header[:]); err != nil {
 		return
@@ -484,14 +490,6 @@ func (c *clientConn) parseSocks5Request(r *Request) (req socks5ParsedRequest, er
 	req.port = port
 	req.hostPort = net.JoinHostPort(host, strconv.Itoa(int(port)))
 
-	if req.cmd == socks5CmdConnect {
-		r.reset()
-		r.Method = "CONNECT"
-		r.isConnect = true
-		r.URL = &URL{}
-		r.URL.ParseHostPort(req.hostPort)
-		r.Header.Host = r.URL.HostPort
-	}
 	return
 }
 
@@ -999,7 +997,7 @@ func (c *clientConn) serveSocks() {
 		}
 		return
 	}
-	req, err := c.parseSocks5Request(&r)
+	req, err := c.parseSocks5Request()
 	if err != nil {
 		c.writeSocks5Reply(socksReplyFromError(err), nil)
 		return
@@ -1012,6 +1010,12 @@ func (c *clientConn) serveSocks() {
 		return
 	}
 
+	r.reset()
+	r.Method = "CONNECT"
+	r.isConnect = true
+	r.URL = &URL{}
+	r.URL.ParseHostPort(req.hostPort)
+	r.Header.Host = r.URL.HostPort
 	siteInfo := siteStat.GetVisitCnt(r.URL)
 	sv, err := c.createSocksServerConn(&r, siteInfo)
 	if err != nil {

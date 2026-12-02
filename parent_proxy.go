@@ -702,12 +702,6 @@ func socksErrorString(code byte) string {
 	return fmt.Sprintf("unknown socks error %d", code)
 }
 
-var socksMsgVerMethodSelection = []byte{
-	0x5, // version 5
-	1,   // n method
-	0,   // no authorization required
-}
-
 // socks5 parent proxy
 type socksParent struct {
 	server   string
@@ -826,82 +820,45 @@ func (sp *socksParent) connect(url *URL) (net.Conn, error) {
 			sp.server, url.HostPort, err)
 		return nil, err
 	}
-	hasErr := false
-	defer func() {
-		if hasErr {
-			c.Close()
-		}
-	}()
-
-	methodSelection := socksMsgVerMethodSelection
-	if sp.username != "" {
-		methodSelection = []byte{socks5Version, 1, socks5AuthUserPass}
-	}
-	var n int
-	if n, err = c.Write(methodSelection); n != len(methodSelection) || err != nil {
-		errl.Printf("sending ver/method selection msg %v n = %v\n", err, n)
-		hasErr = true
+	if err := sp.handshake(c, url); err != nil {
+		c.Close()
 		return nil, err
 	}
-
-	// version/method selection
-	repBuf := make([]byte, 2)
-	_, err = io.ReadFull(c, repBuf)
-	if err != nil {
-		errl.Printf("read ver/method selection error %v\n", err)
-		hasErr = true
-		return nil, err
-	}
-	if repBuf[0] != socks5Version || (repBuf[1] != socks5AuthNone && repBuf[1] != socks5AuthUserPass) ||
-		(repBuf[1] == socks5AuthUserPass) != (sp.username != "") {
-		errl.Printf("socks ver/method selection reply error ver %d method %d",
-			repBuf[0], repBuf[1])
-		hasErr = true
-		return nil, socksProtocolErr
-	}
-	if repBuf[1] == socks5AuthUserPass {
-		if err = sp.authenticate(c); err != nil {
-			hasErr = true
-			return nil, err
-		}
-	}
-	// debug.Println("Socks version selection done")
-
-	// send connect request
-	host := url.Host
-	port, err := strconv.Atoi(url.Port)
-	if err != nil {
-		errl.Printf("should not happen, port error %v\n", port)
-		hasErr = true
-		return nil, err
-	}
-
-	if port < 0 || port > 0xffff {
-		err = fmt.Errorf("invalid socks target port %d", port)
-		hasErr = true
-		return nil, err
-	}
-	addrPort, err := buildSocks5AddrPort(host, uint16(port))
-	if err != nil {
-		hasErr = true
-		return nil, err
-	}
-	reqBuf := make([]byte, 0, 3+len(addrPort))
-	reqBuf = append(reqBuf, socks5Version, socks5CmdConnect, 0x00)
-	reqBuf = append(reqBuf, addrPort...)
-
-	if n, err = c.Write(reqBuf); err != nil || n != len(reqBuf) {
-		errl.Printf("send socks request err %v n %d\n", err, n)
-		hasErr = true
-		return nil, err
-	}
-
-	if err = readSocks5ConnectReply(c, url.HostPort); err != nil {
-		hasErr = true
-		return nil, err
-	}
-
 	debug.Println("connected to:", url.HostPort, "via socks server:", sp.server)
-	// Now the socket can be used to pass data.
 	return socksConn{c, sp}, nil
+}
+
+func (sp *socksParent) handshake(c net.Conn, url *URL) error {
+	method := byte(socks5AuthNone)
+	if sp.username != "" {
+		method = socks5AuthUserPass
+	}
+	if _, err := c.Write([]byte{socks5Version, 1, method}); err != nil {
+		return err
+	}
+	var reply [2]byte
+	if _, err := io.ReadFull(c, reply[:]); err != nil {
+		return err
+	}
+	if reply != [2]byte{socks5Version, method} {
+		return socksProtocolErr
+	}
+	if method == socks5AuthUserPass {
+		if err := sp.authenticate(c); err != nil {
+			return err
+		}
+	}
+
+	port, err := strconv.ParseUint(url.Port, 10, 16)
+	if err != nil {
+		return err
+	}
+	addr, err := buildSocks5AddrPort(url.Host, uint16(port))
+	if err != nil {
+		return err
+	}
+	if _, err := c.Write(append([]byte{socks5Version, socks5CmdConnect, 0}, addr...)); err != nil {
+		return err
+	}
+	return readSocks5ConnectReply(c, url.HostPort)
 }

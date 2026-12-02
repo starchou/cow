@@ -34,6 +34,15 @@
 #
 listen = http://0.0.0.0:7777
 
+# Region group mode runs the admin console and the group listeners.
+# Set groupAdminPassword in this file. Restart to apply password changes.
+# Set group ports and upstream proxies in the console. All groups use groupBindIP.
+#groupMode = true
+#groupAdminPassword =
+#groupAdminAddr = 127.0.0.1:7780
+#groupBindIP = 127.0.0.1
+#groupDBFile = ~/.cow/groups.sqlite3
+
 # Log file path, defaults to stdout
 #logFile =
 

@@ -31,6 +31,14 @@
 #
 listen = http://0.0.0.0:7777
 
+# 地区分组模式：管理后台和各组端口独立启动。取消注释并填入自己的后台密码，重启生效。
+# groupBindIP 是所有分组端口的监听 IP，端口及上游代理在后台配置。
+#groupMode = true
+#groupAdminPassword =
+#groupAdminAddr = 127.0.0.1:7780
+#groupBindIP = 127.0.0.1
+#groupDBFile = ~/.cow/groups.sqlite3
+
 # 日志文件路径，如不指定则输出到 stdout
 #logFile =
 

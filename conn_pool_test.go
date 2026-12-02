@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"testing"
 	"time"
 )
@@ -25,8 +26,15 @@ func TestConnPool(t *testing.T) {
 		{hostPort: "www.google.com:80", willCloseOn: closeOn},
 	}
 	for _, sv := range conns {
+		conn, peer := net.Pipe()
+		sv.Conn = conn
+		t.Cleanup(func() {
+			conn.Close()
+			peer.Close()
+		})
 		connPool.Put(sv)
 	}
+	t.Cleanup(connPool.CloseAll)
 
 	testData := []struct {
 		hostPort string
