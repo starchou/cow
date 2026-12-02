@@ -25,26 +25,63 @@ table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:14px 20p
 .row{align-items:baseline;padding:9px 0;border-bottom:1px solid #e0e6e0}.row span{overflow-wrap:anywhere}.row label{font-weight:400;font-size:.9rem;flex:none;margin:0}
 .danger{max-width:680px;margin-top:20px;padding:15px 22px}.danger summary{color:#913b33;cursor:pointer}.danger form{margin-top:14px}.danger button{background:#94362e;border-color:#94362e}
 @media(max-width:580px){.bar,main{width:calc(100% - 28px)}.bar{min-height:58px;gap:28px}main{padding:28px 0 44px}.form{padding:18px}.fields{grid-template-columns:1fr}.heading{margin-bottom:18px}.heading{align-items:flex-start;flex-wrap:wrap}.buttons a{padding:7px 10px}th,td{padding:12px 8px}table{font-size:.9rem}}
+fieldset{border:0;min-width:0;padding:0;margin:0}legend{font-weight:650;padding:0;margin-bottom:7px}
+.bind-row{display:grid;grid-template-columns:minmax(88px,.7fr) minmax(0,1.8fr) auto;gap:8px;align-items:end;margin-bottom:10px}.bind-row label{min-width:0;margin:0}.bind-row label span{display:block;font-size:.83rem;color:#52635d;font-weight:500;margin-bottom:3px}.bind-row button{padding:8px}.text-button{border:0;background:transparent;color:#166653;text-decoration:underline;padding:3px 0;font-weight:500}.text-button:disabled,.bind-row button:disabled{opacity:.42;cursor:default}
+.node-choice{display:flex;align-items:baseline;gap:8px;padding:6px 0;margin:0;font-weight:450;overflow-wrap:anywhere}.node-choice input{flex:none}.country-title{background:#eef2ed;text-align:left;font-weight:650}.nodes-page{max-width:800px}.nodes-page .form{max-width:none;border-bottom:1px solid #d6dfd8}.node-actions{display:flex;align-items:baseline;justify-content:flex-end;gap:.8em;flex-wrap:wrap}.node-actions summary{cursor:pointer;color:#8c403b}.node-actions form{margin:0}.tags{display:flex;gap:4px;flex-wrap:wrap;margin:.3em 0}.tag{background:#edf2ed;border-radius:4px;padding:1px 5px;font-size:.8rem;font-weight:450}.binding-line{white-space:nowrap}.country{margin-top:.6em;font-size:.95rem}.node-id{color:#53635c;font-size:.85rem}button:disabled{cursor:default;opacity:.55}
+@media(max-width:580px){.bar{gap:20px}nav{gap:13px}.bind-row{grid-template-columns:1fr auto}.bind-row label:first-child{grid-column:1/3}.nodes-page .form{padding:15px}.node-actions{gap:4px}.node-actions summary,.node-actions button{font-size:.85rem}}
+.account-list{max-width:680px;margin-bottom:20px}.account-list td{text-align:left;vertical-align:top}.account-list td:first-child{width:30%}.account-list td:nth-child(2){white-space:nowrap}.account-list summary{cursor:pointer;color:#166653}.account-list form{display:grid;gap:8px;margin:12px 0}.account-list form label{margin:0}.account-list button{justify-self:start;overflow-wrap:anywhere}.account-list details details summary{color:#913b33}
+fieldset{border:0;min-width:0;padding:0;margin:0}legend{font-weight:650;padding:0;margin-bottom:7px}
+.bind-row{display:grid;grid-template-columns:minmax(88px,.7fr) minmax(0,1.8fr) auto;gap:8px;align-items:end;margin-bottom:10px}.bind-row label{min-width:0;margin:0}.bind-row label span{display:block;font-size:.83rem;color:#52635d;font-weight:500;margin-bottom:3px}.bind-row button{padding:8px}.text-button{border:0;background:transparent;color:#166653;text-decoration:underline;padding:3px 0;font-weight:500}.text-button:disabled,.bind-row button:disabled{opacity:.42;cursor:default}
+.node-choice{display:flex;align-items:baseline;gap:8px;padding:6px 0;margin:0;font-weight:450;overflow-wrap:anywhere}.node-choice input{flex:none}.country-title{background:#eef2ed;text-align:left;font-weight:650}.nodes-page{max-width:800px}.nodes-page .form{max-width:none;border-bottom:1px solid #d6dfd8}.node-actions{display:flex;align-items:baseline;justify-content:flex-end;gap:.8em;flex-wrap:wrap}.node-actions summary{cursor:pointer;color:#8c403b}.node-actions form{margin:0}.tags{display:flex;gap:4px;flex-wrap:wrap;margin:.3em 0}.tag{background:#edf2ed;border-radius:4px;padding:1px 5px;font-size:.8rem;font-weight:450}.binding-line{white-space:nowrap}.country{margin-top:.6em;font-size:.95rem}.node-id{color:#53635c;font-size:.85rem}button:disabled{cursor:default;opacity:.55}
+@media(max-width:580px){.bar{gap:20px}nav{gap:13px}.bind-row{grid-template-columns:1fr auto}.bind-row label:first-child{grid-column:1/3}.nodes-page .form{padding:15px}.node-actions{gap:4px}.node-actions summary,.node-actions button{font-size:.85rem}}
 </style>
 </head>
 <body>
-<header><div class="bar"><a class="brand" href="/">COW</a><nav aria-label="代理管理"><a href="/" {{if ne .View "account"}}aria-current="page"{{end}}>地区分组</a><a href="/account" {{if eq .View "account"}}aria-current="page"{{end}}>访问账号</a></nav></div></header>
+<header><div class="bar"><a class="brand" href="/">COW</a><nav aria-label="代理管理"><a href="/" {{if and (ne .View "account") (ne .View "nodes")}}aria-current="page"{{end}}>地区分组</a><a href="/nodes" {{if eq .View "nodes"}}aria-current="page"{{end}}>代理节点</a><a href="/account" {{if eq .View "account"}}aria-current="page"{{end}}>访问账号</a></nav></div></header>
 <main>
 <div class="heading"><h1>{{.Title}}</h1>{{if eq .View "groups"}}<div class="buttons"><a class="button secondary" href="/chain">连接远端分组</a><a class="button" href="/new">新增分组</a></div>{{end}}</div>
 {{if .Message}}<p class="notice" role="status">{{.Message}}</p>{{end}}
 {{if eq .View "groups"}}
-  {{if not .Username}}<p class="notice">启用代理访问需要共享账号和密码。<a href="/account">设置账号</a></p>{{end}}
+  {{if not .HasAccounts}}<p class="notice">启用代理访问需要至少一个账号。<a href="/account">新增账号</a></p>{{end}}
   <div class="panel">{{if .Groups}}
-    <table aria-label="地区分组"><thead><tr><th scope="col">地区</th><th scope="col">监听端口</th><th scope="col">上游</th><th scope="col"><span class="sr">操作</span></th></tr></thead>
-    <tbody>{{range .Groups}}<tr><td>{{.Name}}</td><td class="mono">{{.Port}}</td><td>{{if .Chain}}远端 · {{.Chain.GroupName}}{{else}}{{len .Upstreams}} 个节点{{end}}</td><td><a href="/edit?id={{.ID}}" aria-label="编辑{{.Name}}分组">编辑</a></td></tr>{{end}}</tbody></table>
+    <table aria-label="地区分组"><thead><tr><th scope="col">地区</th><th scope="col">监听端口 · 出口策略</th><th scope="col">上游</th><th scope="col"><span class="sr">操作</span></th></tr></thead>
+    <tbody>{{range .Groups}}<tr><td>{{.Name}}{{if .Tags}}<div class="tags">{{range .Tags}}<span class="tag">{{.}}</span>{{end}}</div>{{end}}</td><td>{{range .Bindings}}<div class="binding-line"><span class="mono">{{.Port}}</span> · {{if eq .Mode "fixed"}}固定{{if .FixedNodeID}} #{{.FixedNodeID}}{{else if .RemoteNodeID}} {{printf "%.8s" .RemoteNodeID}}{{end}}{{else if eq .Mode "random"}}随机{{else}}轮询{{end}}</div>{{else}}{{.Port}}{{end}}</td><td>{{if .Chain}}远端 · {{.Chain.GroupName}}{{else}}{{len .Upstreams}} 个节点{{end}}</td><td><a href="/edit?id={{.ID}}" aria-label="编辑{{.Name}}分组">编辑</a></td></tr>{{end}}</tbody></table>
   {{else}}<p class="empty">尚未配置地区分组</p>{{end}}</div>
-{{else if eq .View "account"}}
-  <form class="panel form" method="post" action="/account">
+{{else if eq .View "nodes"}}
+  <div class="panel nodes-page"><form class="form" method="post" action="/nodes/add">
     <input type="hidden" name="token" value="{{.Token}}">
-    <p>所有地区的 HTTP 和 SOCKS5 代理共用此账号。</p>
-    <div><label for="username">代理用户名</label><input id="username" name="username" value="{{.Username}}" required maxlength="255" autocomplete="off"></div>
-    <div><label for="password">{{if .Username}}新代理密码{{else}}代理密码{{end}}</label><input id="password" name="password" type="password" required maxlength="255" autocomplete="new-password"></div>
-    <div class="actions"><button>保存账号</button></div>
+    <div><label for="raw">上游代理地址</label><input id="raw" name="raw" autocomplete="off" spellcheck="false" required aria-describedby="node-format" placeholder="socks5://user:pass@host:1080"><p class="hint" id="node-format">支持 HTTP 和 SOCKS5。添加时通过节点检测出口所在国家或地区。</p></div>
+    <div><button>添加节点</button></div>
+  </form>
+  {{if .Countries}}<table aria-label="按国家或地区分类的节点"><thead><tr><th scope="col">节点地址</th><th scope="col"><span class="sr">操作</span></th></tr></thead>
+    {{range .Countries}}<tbody><tr><th class="country-title" scope="rowgroup" colspan="2">{{.Name}}</th></tr>
+    {{range .Nodes}}<tr><td><span class="node-id">#{{.ID}}</span> <span class="mono">{{.Address}}</span></td><td><div class="node-actions">
+      <form method="post" action="/nodes/refresh"><input name="token" type="hidden" value="{{$.Token}}"><input name="id" type="hidden" value="{{.ID}}"><button class="text-button" aria-label="重新检测节点 {{.ID}}">重新检测</button></form>
+      <details><summary aria-label="删除节点 {{.ID}}">删除</summary><form method="post" action="/nodes/delete"><input name="token" type="hidden" value="{{$.Token}}"><input name="id" type="hidden" value="{{.ID}}"><button class="text-button">确认删除 #{{.ID}}</button></form></details>
+    </div></td></tr>{{end}}</tbody>{{end}}</table>{{else}}<p class="empty">尚未添加代理节点</p>{{end}}</div>
+{{else if eq .View "account"}}
+  {{if .Usernames}}<div class="panel account-list">
+    <table aria-label="代理访问账号"><thead><tr><th scope="col">用户名</th><th scope="col">密码</th><th scope="col">操作</th></tr></thead>
+    <tbody>{{range $index, $name := .Usernames}}<tr><td>{{$name}}</td><td><span aria-hidden="true">••••••</span><span class="sr">已隐藏</span></td><td>
+      <details><summary aria-label="管理账号 {{$name}}">管理</summary>
+        <form method="post" action="/account">
+          <input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="update"><input type="hidden" name="username" value="{{$name}}">
+          <label for="password-{{$index}}">新密码</label><input id="password-{{$index}}" name="password" type="password" required maxlength="255" autocomplete="new-password">
+          <button>修改密码</button>
+        </form>
+        <details><summary>删除账号</summary><form method="post" action="/account">
+          <input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="delete"><input type="hidden" name="username" value="{{$name}}">
+          <button>确认删除 {{$name}}</button>
+        </form></details>
+      </details>
+    </td></tr>{{end}}</tbody></table>
+  </div>{{end}}
+  <form class="panel form" method="post" action="/account">
+    <input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="add">
+    <p>每个账号都可访问所有地区的 HTTP 和 SOCKS5 代理。</p>
+    <div><label for="username">新用户名</label><input id="username" name="username" required maxlength="255" autocomplete="off"></div>
+    <div><label for="password">代理密码</label><input id="password" name="password" type="password" required maxlength="255" autocomplete="new-password"></div>
+    <div class="actions"><button>新增账号</button></div>
   </form>
 {{else if eq .View "discover"}}
   <form class="panel form" method="post" action="/discover">
@@ -57,14 +94,9 @@ table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:14px 20p
   <form class="panel form" method="post" action="/save-chain">
     <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
     <div><p class="remote"><span class="mono">{{.APIURL}}</span></p><a href="/chain{{if .Group.ID}}?id={{.Group.ID}}{{end}}">重新读取远端目录</a></div>
-    <div><label for="route">远端地区和节点策略</label><select name="route" id="route" required>
-      <option value="">请选择</option>
-      {{range .Routes}}<optgroup label="{{.Name}}">{{range .Options}}<option value="{{.Value}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
-    </select></div>
-    <div class="fields">
-      <div><label for="name">本地分组名称</label><input id="name" name="name" placeholder="默认使用远端地区名称" value="{{.Group.Name}}"></div>
-      <div><label for="port">本地监听端口</label><input id="port" name="port" type="number" min="1" max="65535" value="{{if .Group.Port}}{{.Group.Port}}{{end}}" required></div>
-    </div>
+    <div><label for="name">本地分组名称</label><input id="name" name="name" placeholder="默认使用远端地区名称" value="{{.Group.Name}}"></div>
+    {{template "groupTags" .}}
+    {{template "portBindings" .}}
     <div><label for="proxy-host">远端代理主机</label><input id="proxy-host" name="proxy-host" value="{{.ProxyHost}}" placeholder="默认使用管理 API 的主机" aria-describedby="host-hint"><p class="hint" id="host-hint">端口取自所选地区。</p></div>
     <div class="fields">
       <div><label for="proxy-user">远端代理用户名</label><input id="proxy-user" name="proxy-user" value="{{.ProxyUser}}" autocomplete="off" required></div>
@@ -76,20 +108,34 @@ table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:14px 20p
 {{else if eq .View "edit"}}
   <form class="panel form" method="post" action="/save">
     <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
-    <div class="fields">
-      <div><label for="name">IP 所属地区</label><input id="name" name="name" placeholder="例如香港" value="{{.Group.Name}}" required></div>
-      <div><label for="port">监听端口</label><input id="port" name="port" type="number" min="1" max="65535" value="{{if .Group.Port}}{{.Group.Port}}{{end}}" required aria-describedby="port-hint"><p id="port-hint" class="hint">HTTP 和 SOCKS5 共用。</p></div>
-    </div>
-    {{if .Nodes}}<div><h2>已配置的上游</h2>{{range .Nodes}}<div class="row"><span class="mono">{{.Address}}</span><label><input type="checkbox" name="remove" value="{{.Index}}" {{if .Removed}}checked{{end}} aria-label="移除 {{.Address}}">移除</label></div>{{end}}</div>{{end}}
-    <div><label for="upstreams">{{if .Nodes}}追加上游代理{{else}}上游代理{{end}}</label><textarea id="upstreams" name="upstreams" autocomplete="off" spellcheck="false" aria-describedby="nodes-hint" {{if not .Nodes}}required{{end}} placeholder="socks5://host:1080&#10;http://user:pass@host:8080"></textarea><p class="hint" id="nodes-hint">每行一个地址，至少保留一个上游。</p></div>
-    <div class="actions"><button>保存分组</button><a href="/">取消</a>{{if .Group.ID}}<a href="/chain?id={{.Group.ID}}">改用远端分组</a>{{end}}</div>
+    <div><label for="name">分组名称</label><input id="name" name="name" placeholder="例如香港" value="{{.Group.Name}}" required></div>
+    {{template "groupTags" .}}
+    <fieldset><legend>分组节点</legend>
+      {{if .Countries}}{{range .Countries}}<h2 class="country">{{.Name}}</h2>{{range .Nodes}}<label class="node-choice"><input type="checkbox" name="node" value="{{.ID}}" {{if .Selected}}checked{{end}}><span class="node-id">#{{.ID}}</span><span class="mono">{{.Address}}</span></label>{{end}}{{end}}
+      {{else}}<p>节点库为空，<a href="/nodes">先添加代理节点</a>。</p>{{end}}
+    </fieldset>
+    {{template "portBindings" .}}
+    <div class="actions"><button {{if not .Countries}}disabled{{end}}>保存分组</button><a href="/">取消</a>{{if .Group.ID}}<a href="/chain?id={{.Group.ID}}">改用远端分组</a>{{end}}</div>
   </form>
 {{else}}<a href="/">返回地区分组</a>{{end}}
   {{if and .Group.ID (or (eq .View "edit") (eq .View "chain"))}}<details class="panel danger"><summary>删除分组</summary><form method="post" action="/delete">
     <input type="hidden" name="id" value="{{.Group.ID}}"><input type="hidden" name="token" value="{{.Token}}">
-    <p>删除后，端口 {{.Group.Port}} 将停止接受新连接。</p><div style="margin-top:12px"><button>确认删除{{.Group.Name}}分组</button></div>
+    <p>删除后，分组的所有监听端口将停止接受新连接。</p><div style="margin-top:12px"><button>确认删除{{.Group.Name}}分组</button></div>
   </form></details>{{end}}
 
 </main>
+{{if or (eq .View "edit") (eq .View "chain")}}<script src="/group-admin.js" defer></script>{{end}}
 </body>
 </html>
+{{define "groupTags"}}<div><label for="tags">标签</label><input id="tags" name="tags" value="{{.Tags}}" placeholder="多个标签用逗号分隔"></div>{{end}}
+{{define "portBindings"}}<fieldset data-bindings><legend>监听端口与出口策略</legend>
+  {{range $i, $row := .Bindings}}<div class="bind-row" data-binding>
+    <label><span>本地监听端口</span><input {{if eq $i 0}}id="port"{{end}} name="port" type="number" min="1" max="65535" value="{{if $row.Port}}{{$row.Port}}{{end}}" required></label>
+    <label><span>{{if eq $.View "chain"}}远端地区和出口策略{{else}}出口策略{{end}}</span>
+      <select {{if eq $i 0}}id="route"{{end}} name="{{if eq $.View "chain"}}route{{else}}policy{{end}}" required>
+        <option value="">请选择</option>{{range $.Routes}}<optgroup label="{{.Name}}" {{if .GroupID}}data-group-id="{{.GroupID}}"{{end}}>{{range .Options}}<option value="{{.Value}}" {{if eq .Key $row.Selected}}selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
+      </select></label>
+    <button type="button" class="secondary" data-remove-port aria-label="移除此监听端口">移除</button>
+  </div>{{end}}
+  <button type="button" class="text-button" data-add-port>添加监听端口</button>
+</fieldset>{{end}}

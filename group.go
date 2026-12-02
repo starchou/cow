@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ type groupManager struct {
 	host        string
 	credentials atomic.Pointer[groupCredentials]
 	mu          sync.Mutex
-	listeners   map[int64]*groupListener
+	listeners   map[int]*groupListener // keyed by listening port
 	closed      bool
 	wg          sync.WaitGroup
 }
@@ -42,30 +43,37 @@ func newGroupManager(store *groupStore, host string) (*groupManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &groupManager{store: store, host: host, listeners: make(map[int64]*groupListener)}
+	m := &groupManager{store: store, host: host, listeners: make(map[int]*groupListener)}
 	groups, err := m.listGroups()
 	if err != nil {
 		return nil, err
 	}
 	m.credentials.Store(&credentials)
 	for _, g := range groups {
-		ln, err := m.bind(g)
-		if err != nil {
-			m.Close()
-			return nil, err
+		for _, b := range g.Bindings {
+			ln, err := m.bind(b.Port)
+			if err != nil {
+				m.Close()
+				return nil, err
+			}
+			m.start(g.forPort(b), ln)
 		}
-		m.start(g, ln)
 	}
 	return m, nil
 }
 
-func (m *groupManager) bind(g proxyGroup) (net.Listener, error) {
-	if err := validateProxyGroup(g); err != nil {
-		return nil, err
+func (g proxyGroup) forPort(b groupPort) proxyGroup {
+	g.Port, g.policy = b.Port, b
+	if g.Chain != nil {
+		g.Chain = g.chainForPort(b)
 	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(m.host, strconv.Itoa(g.Port)))
+	return g
+}
+
+func (m *groupManager) bind(port int) (net.Listener, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(m.host, strconv.Itoa(port)))
 	if err != nil {
-		return nil, fmt.Errorf("无法监听分组端口 %d：%w", g.Port, err)
+		return nil, fmt.Errorf("无法监听分组端口 %d：%w", port, err)
 	}
 	return ln, nil
 }
@@ -75,7 +83,7 @@ func (m *groupManager) start(g proxyGroup, ln net.Listener) {
 	l := &groupListener{Listener: ln, cancel: cancel}
 	l.group.Store(&g)
 	next := func() uint64 { return l.next.Add(1) - 1 }
-	m.listeners[g.ID] = l
+	m.listeners[g.Port] = l
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -119,16 +127,24 @@ func (m *groupManager) listGroups() ([]proxyGroup, error) {
 	return groups, err
 }
 
-func (m *groupManager) proxyUsername() string { return m.credentials.Load().Username }
-
 func (m *groupManager) setProxyCredentials(user, password string) error {
+	return m.changeProxyAccount("", user, password)
+}
+
+func (m *groupManager) changeProxyAccount(action, user, password string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		return net.ErrClosed
 	}
-	c, err := m.store.setProxyCredentials(user, password)
+	c, err := m.store.changeProxyAccount(action, user, password)
 	if err == nil {
+		old := *m.credentials.Load()
+		for name, p := range c {
+			if previous := old[name]; previous != nil && bytes.Equal(previous.hash, p.hash) {
+				c[name] = previous
+			}
+		}
 		m.credentials.Store(&c)
 	}
 	return err
@@ -140,42 +156,54 @@ func (m *groupManager) saveGroup(g proxyGroup) (int64, error) {
 	if m.closed {
 		return 0, net.ErrClosed
 	}
-	current := m.listeners[g.ID]
-	if g.ID != 0 && current == nil {
-		return 0, errors.New("分组不存在")
+	g = g.normalized()
+	if err := validateProxyGroup(g); err != nil {
+		return 0, err
 	}
-	// Reserve a new port before committing so a failed edit keeps the old group online.
-	var ln net.Listener
-	if current == nil || current.group.Load().Port != g.Port {
-		var err error
-		ln, err = m.bind(g)
+	// Reserve every new port before committing anything. One busy port must
+	// leave all previous listeners and their policies usable.
+	pending := make(map[int]net.Listener)
+	defer func() {
+		for _, ln := range pending {
+			ln.Close()
+		}
+	}()
+	wanted := make(map[int]bool)
+	for _, binding := range g.Bindings {
+		port := binding.Port
+		wanted[port] = true
+		if l := m.listeners[port]; l != nil {
+			if l.group.Load().ID != g.ID {
+				return 0, fmt.Errorf("端口 %d 已分配给其他分组", port)
+			}
+			continue
+		}
+		ln, err := m.bind(port)
 		if err != nil {
 			return 0, err
 		}
+		pending[port] = ln
 	}
-	id, err := m.store.saveGroup(g)
+	saved, err := m.store.persistGroup(g)
 	if err != nil {
-		if ln != nil {
-			ln.Close()
-		}
 		return 0, err
 	}
-	g.ID = id
-	g.nodeKey = &m.store.nodeKey
-	g.Upstreams = append([]string(nil), g.Upstreams...)
-	if g.Chain != nil {
-		chain := *g.Chain
-		g.Chain = &chain
-	}
-	if ln == nil {
-		current.group.Store(&g)
-	} else {
-		if current != nil {
-			current.stop()
+	saved.nodeKey = &m.store.nodeKey
+	saved.NodeIDs = append([]int64(nil), saved.NodeIDs...)
+	saved.Upstreams = append([]string(nil), saved.Upstreams...)
+	saved.Bindings = append([]groupPort(nil), saved.Bindings...)
+	saved.Tags = append([]string(nil), saved.Tags...)
+	for _, b := range saved.Bindings {
+		group := saved.forPort(b)
+		if ln := pending[b.Port]; ln != nil {
+			m.start(group, ln)
+			delete(pending, b.Port)
+		} else {
+			m.listeners[b.Port].group.Store(&group)
 		}
-		m.start(g, ln)
 	}
-	return id, nil
+	m.stopGroupPorts(saved.ID, wanted)
+	return saved.ID, nil
 }
 
 func (m *groupManager) deleteGroup(id int64) error {
@@ -187,11 +215,17 @@ func (m *groupManager) deleteGroup(id int64) error {
 	if err := m.store.deleteGroup(id); err != nil {
 		return err
 	}
-	if l := m.listeners[id]; l != nil {
-		l.stop()
-		delete(m.listeners, id)
-	}
+	m.stopGroupPorts(id, nil)
 	return nil
+}
+
+func (m *groupManager) stopGroupPorts(groupID int64, keep map[int]bool) {
+	for port, l := range m.listeners {
+		if l.group.Load().ID == groupID && !keep[port] {
+			l.stop()
+			delete(m.listeners, port)
+		}
+	}
 }
 
 func (m *groupManager) Close() {

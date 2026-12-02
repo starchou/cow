@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -19,8 +17,6 @@ import (
 	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type proxyGroup struct {
@@ -29,6 +25,10 @@ type proxyGroup struct {
 	Port      int
 	Upstreams []string
 	Chain     *groupChain
+	Tags      []string
+	NodeIDs   []int64
+	Bindings  []groupPort
+	policy    groupPort
 	nodeKey   *[32]byte // supplied by the listener, never part of a saved group
 }
 
@@ -46,9 +46,10 @@ type groupChain struct {
 }
 
 type groupStore struct {
-	db      *sql.DB
-	admin   groupPassword
-	nodeKey [32]byte
+	countryProbe func(context.Context, string) (string, error)
+	db           *sql.DB
+	admin        groupPassword
+	nodeKey      [32]byte
 }
 
 const groupSchema = `
@@ -63,6 +64,14 @@ CREATE TABLE IF NOT EXISTS group_settings (
 	proxy_username TEXT NOT NULL DEFAULT '',
 	proxy_hash BLOB
 );
+CREATE TABLE IF NOT EXISTS group_accounts (
+	username TEXT PRIMARY KEY NOT NULL,
+	password_hash BLOB NOT NULL
+);
+INSERT INTO group_accounts (username, password_hash)
+	SELECT proxy_username, proxy_hash FROM group_settings WHERE proxy_username != '' AND proxy_hash IS NOT NULL
+	ON CONFLICT(username) DO NOTHING;
+UPDATE group_settings SET proxy_username = '', proxy_hash = NULL WHERE proxy_username != '' OR proxy_hash IS NOT NULL;
 CREATE TABLE IF NOT EXISTS proxy_groups (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL UNIQUE,
@@ -111,7 +120,7 @@ func groupDatabaseURL(absolutePath string) string {
 	if !strings.HasPrefix(absolutePath, "/") {
 		absolutePath = "/" + absolutePath
 	}
-	dsn := url.URL{Scheme: "file", Path: absolutePath, RawQuery: "_pragma=busy_timeout(3000)&_txlock=immediate"}
+	dsn := url.URL{Scheme: "file", Path: absolutePath, RawQuery: "_pragma=busy_timeout(3000)&_pragma=foreign_keys(1)&_txlock=immediate"}
 	return dsn.String()
 }
 
@@ -122,6 +131,9 @@ func (s *groupStore) initialize(configuredPassword string) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(groupSchema); err != nil {
+		return err
+	}
+	if err := migrateGroupInventory(tx); err != nil {
 		return err
 	}
 	var nodeKey []byte
@@ -191,23 +203,34 @@ func (s *groupStore) checkAdminPassword(password string) bool {
 	return s.admin.matches(password)
 }
 
-type groupCredentials struct {
-	Username string
-	password *groupPassword
-}
+type groupCredentials map[string]*groupPassword
 
 func (c groupCredentials) valid(username, password string) bool {
-	return c.Username == username && c.password.matches(password)
+	return c[username].matches(password)
 }
 
 func (s *groupStore) proxyCredentials() (groupCredentials, error) {
-	var c groupCredentials
-	var hash []byte
-	err := s.db.QueryRow("SELECT proxy_username, proxy_hash FROM group_settings WHERE id = 1").Scan(&c.Username, &hash)
-	if err == nil && len(hash) != 0 {
-		c.password = &groupPassword{hash: hash}
+	return readGroupAccounts(s.db)
+}
+
+func readGroupAccounts(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) (groupCredentials, error) {
+	rows, err := q.Query("SELECT username, password_hash FROM group_accounts")
+	if err != nil {
+		return nil, err
 	}
-	return c, err
+	defer rows.Close()
+	accounts := make(groupCredentials)
+	for rows.Next() {
+		var name string
+		p := new(groupPassword)
+		if err := rows.Scan(&name, &p.hash); err != nil {
+			return nil, err
+		}
+		accounts[name] = p
+	}
+	return accounts, rows.Err()
 }
 
 func validateGroupLogin(user, pass string) error {
@@ -225,20 +248,63 @@ func validBasicLogin(user, pass string) bool {
 }
 
 func (s *groupStore) setProxyCredentials(user, pass string) (groupCredentials, error) {
-	if err := validateGroupLogin(user, pass); err != nil {
-		return groupCredentials{}, err
+	return s.changeProxyAccount("", user, pass)
+}
+
+var errAccountExists = errors.New("该代理用户名已存在")
+var errAccountMissing = errors.New("该代理账号不存在")
+var errAccountAction = errors.New("未知的账号操作")
+
+func (s *groupStore) changeProxyAccount(action, user, pass string) (groupCredentials, error) {
+	var query string
+	switch action {
+	case "add":
+		query = "INSERT INTO group_accounts (username, password_hash) VALUES (?1, ?2) ON CONFLICT(username) DO NOTHING"
+	case "update":
+		query = "UPDATE group_accounts SET password_hash = ?2 WHERE username = ?1"
+	case "delete":
+		query = "DELETE FROM group_accounts WHERE username = ?1"
+	case "": // legacy account form
+		query = "INSERT INTO group_accounts (username, password_hash) VALUES (?1, ?2) ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash"
+	default:
+		return nil, errAccountAction
 	}
-	hash, err := hashGroupPassword(pass)
+	args := []any{user}
+	if action != "delete" {
+		if err := validateGroupLogin(user, pass); err != nil {
+			return nil, err
+		}
+		hash, err := hashGroupPassword(pass)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, hash)
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
-		return groupCredentials{}, err
+		return nil, err
 	}
-	if _, err := s.db.Exec("UPDATE group_settings SET proxy_username = ?, proxy_hash = ? WHERE id = 1", user, hash); err != nil {
-		return groupCredentials{}, err
+	defer tx.Rollback()
+	var changed string
+	err = tx.QueryRow(query+" RETURNING username", args...).Scan(&changed)
+	if errors.Is(err, sql.ErrNoRows) {
+		if action == "add" {
+			return nil, errAccountExists
+		}
+		return nil, errAccountMissing
 	}
-	credential := groupCredentials{Username: user, password: &groupPassword{hash: hash}}
-	digest := sha256.Sum256([]byte(pass))
-	credential.password.verified.Store(&digest)
-	return credential, nil
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := readGroupAccounts(tx)
+	if err != nil {
+		return nil, err
+	}
+	if action != "delete" {
+		digest := sha256.Sum256([]byte(pass))
+		accounts[user].verified.Store(&digest)
+	}
+	return accounts, tx.Commit()
 }
 
 const (
@@ -324,104 +390,28 @@ func (c *groupChain) validate() error {
 	return validateGroupLogin(c.ProxyUser, c.ProxyPassword)
 }
 
-func validateProxyGroup(g proxyGroup) error {
-	if g.ID < 0 || !validGroupName(g.Name) {
-		return errors.New("请输入有效的地区名称")
+func validateUpstream(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "socks5") || (u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(raw, "?#") {
+		return errors.New("需填写 HTTP 或 SOCKS5 代理地址")
 	}
-	if g.Port < 1 || g.Port > 65535 {
-		return errors.New("监听端口须为 1 至 65535")
+	host, port, err := net.SplitHostPort(u.Host)
+	n, numErr := strconv.Atoi(port)
+	if err != nil || host == "" || numErr != nil || n < 1 || n > 65535 {
+		return errors.New("需要有效的主机和端口")
 	}
-	if g.Chain != nil {
-		if len(g.Upstreams) != 0 {
-			return errors.New("同一分组只能使用本地上游或远端分组中的一种")
-		}
-		return g.Chain.validate()
+	if u.User == nil {
+		return nil
 	}
-	if len(g.Upstreams) == 0 {
-		return errors.New("请至少添加一个上游代理")
+	user := u.User.Username()
+	pass, _ := u.User.Password()
+	if u.Scheme == "socks5" && (len(user) < 1 || len(user) > 255 || len(pass) < 1 || len(pass) > 255) {
+		return errors.New("SOCKS5 上游的账号和密码须为 1 至 255 个字节")
 	}
-	for i, raw := range g.Upstreams {
-		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "socks5") || (u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(raw, "?#") {
-			return fmt.Errorf("第 %d 个上游需填写 HTTP 或 SOCKS5 代理地址", i+1)
-		}
-		host, port, err := net.SplitHostPort(u.Host)
-		n, numErr := strconv.Atoi(port)
-		if err != nil || host == "" || numErr != nil || n < 1 || n > 65535 {
-			return fmt.Errorf("第 %d 个上游需要有效的主机和端口", i+1)
-		}
-		if u.User == nil {
-			continue
-		}
-		user := u.User.Username()
-		pass, _ := u.User.Password()
-		if u.Scheme == "socks5" && (len(user) < 1 || len(user) > 255 || len(pass) < 1 || len(pass) > 255) {
-			return fmt.Errorf("第 %d 个 SOCKS5 上游的账号和密码须为 1 至 255 个字节", i+1)
-		}
-		if u.Scheme == "http" && !validBasicLogin(user, pass) {
-			return fmt.Errorf("第 %d 个 HTTP 上游账号不能含冒号，账号和密码不能含控制字符", i+1)
-		}
+	if u.Scheme == "http" && !validBasicLogin(user, pass) {
+		return errors.New("HTTP 上游账号不能含冒号，账号和密码不能含控制字符")
 	}
 	return nil
-}
-
-func (s *groupStore) listGroups() ([]proxyGroup, error) {
-	rows, err := s.db.Query("SELECT id, name, port, upstreams FROM proxy_groups ORDER BY id")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var groups []proxyGroup
-	for rows.Next() {
-		var g proxyGroup
-		var raw []byte
-		if err := rows.Scan(&g.ID, &g.Name, &g.Port, &raw); err != nil {
-			return nil, err
-		}
-		// Older databases store a plain array. A chain is a single remote route.
-		var route any = &g.Upstreams
-		if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
-			route = &g.Chain
-		}
-		if err := json.Unmarshal(raw, route); err != nil {
-			return nil, fmt.Errorf("分组 %d 的上游配置无法读取", g.ID)
-		}
-		if err := validateProxyGroup(g); err != nil {
-			return nil, fmt.Errorf("分组 %d：%w", g.ID, err)
-		}
-		groups = append(groups, g)
-	}
-	return groups, rows.Err()
-}
-
-func (s *groupStore) saveGroup(g proxyGroup) (int64, error) {
-	if err := validateProxyGroup(g); err != nil {
-		return 0, err
-	}
-	var route any = g.Upstreams
-	if g.Chain != nil {
-		route = g.Chain
-	}
-	raw, err := json.Marshal(route)
-	if err != nil {
-		return 0, err
-	}
-	var row *sql.Row
-	if g.ID == 0 {
-		row = s.db.QueryRow("INSERT INTO proxy_groups(name, port, upstreams) VALUES(?, ?, ?) RETURNING id", g.Name, g.Port, string(raw))
-	} else {
-		row = s.db.QueryRow("UPDATE proxy_groups SET name = ?, port = ?, upstreams = ? WHERE id = ? RETURNING id", g.Name, g.Port, string(raw), g.ID)
-	}
-	var id int64
-	err = row.Scan(&id)
-	var sqErr *sqlite.Error
-	if errors.As(err, &sqErr) && sqErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
-		return 0, errors.New("地区名称或监听端口已被使用")
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, errors.New("分组不存在")
-	}
-	return id, err
 }
 
 func (s *groupStore) deleteGroup(id int64) error {

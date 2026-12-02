@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +12,31 @@ import (
 	"strings"
 	"testing"
 )
+
+// Check the runtime route, including the managed node IDs allocated when an
+// older URL-based group was imported.
+func checkStoredGroup(t *testing.T, s *groupStore, want proxyGroup) {
+	t.Helper()
+	want = want.normalized()
+	nodes, err := s.listNodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make(map[string]int64)
+	for _, n := range nodes {
+		ids[n.URL] = n.ID
+	}
+	for _, raw := range want.Upstreams {
+		if ids[raw] == 0 {
+			t.Fatal("missing managed node for group upstream")
+		}
+		want.NodeIDs = append(want.NodeIDs, ids[raw])
+	}
+	groups, err := s.listGroups()
+	if err != nil || !reflect.DeepEqual(groups, []proxyGroup{want}) {
+		t.Fatalf("unexpected persisted route: %v", err)
+	}
+}
 
 func TestGroupStoreLegacyAndChainRoutes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.sqlite3")
@@ -51,14 +77,7 @@ func TestGroupStoreLegacyAndChainRoutes(t *testing.T) {
 		t.Fatal("migration lost an existing account")
 	}
 	legacy := proxyGroup{ID: 9, Name: "香港", Port: 9001, Upstreams: []string{"http://one:8000", "socks5://two:1080"}}
-	check := func(s *groupStore, expected proxyGroup) {
-		t.Helper()
-		groups, err := s.listGroups()
-		if err != nil || !reflect.DeepEqual(groups, []proxyGroup{expected}) {
-			t.Fatalf("unexpected persisted route: %v", err)
-		}
-	}
-	check(s, legacy)
+	checkStoredGroup(t, s, legacy)
 	key := s.nodeKey
 	if key == [32]byte{} {
 		t.Fatal("missing server node key")
@@ -70,27 +89,80 @@ func TestGroupStoreLegacyAndChainRoutes(t *testing.T) {
 	if id, err := s.saveGroup(chained); err != nil || id != legacy.ID {
 		t.Fatalf("convert existing group: %v", err)
 	}
-	check(s, chained)
+	checkStoredGroup(t, s, chained)
 	mixed := legacy
 	mixed.Chain = chained.Chain
 	if _, err := s.saveGroup(mixed); err == nil {
 		t.Fatal("accepted ambiguous route")
 	}
-	check(s, chained)
+	checkStoredGroup(t, s, chained)
 	s.Close()
 	s, err = openGroupStore(path, "new-admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	check(s, chained)
+	checkStoredGroup(t, s, chained)
 	if s.nodeKey != key {
 		t.Fatal("admin password change invalidated node identities")
 	}
 	if _, err := s.saveGroup(legacy); err != nil {
 		t.Fatal(err)
 	}
-	check(s, legacy)
+	checkStoredGroup(t, s, legacy)
+}
+
+func TestInventoryImportsExistingChainAndSharedNodes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "groups.sqlite3")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(groupSchema); err != nil {
+		t.Fatal(err)
+	}
+	chain := groupChain{APIURL: "http://b.example:7780", GroupName: "远端", GroupID: 10,
+		Mode: chainFixed, NodeID: strings.Repeat("ab", 16), NodeLabel: "http://exit:81", Port: 9001,
+		ProxyHost: "b.example", ProxyUser: "client", ProxyPassword: "peer-secret"}
+	raw, err := json.Marshal(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO proxy_groups(id,name,port,upstreams) VALUES
+		(1,'本地一',9101,'["http://one:80","http://one:80"]'),
+		(2,'本地二',9102,'["http://one:80"]'),(3,'链式',9103,?)`, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openGroupStore(path, "admin-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	nodes, err := s.listNodes()
+	if err != nil || len(nodes) != 1 || nodes[0].Country != "" {
+		t.Fatal("existing URLs were not merged into one unclassified node")
+	}
+	groups, err := s.listGroups()
+	if err != nil || len(groups) != 3 || !reflect.DeepEqual(groups[0].NodeIDs, []int64{nodes[0].ID, nodes[0].ID}) || !reflect.DeepEqual(groups[1].NodeIDs, []int64{nodes[0].ID}) {
+		t.Fatal("legacy membership was lost")
+	}
+	want := groupPort{Port: 9103, Mode: chainFixed, RemoteNodeID: chain.NodeID, RemoteNodeLabel: chain.NodeLabel}
+	if !reflect.DeepEqual(groups[2].Chain, &chain) || !reflect.DeepEqual(groups[2].Bindings, []groupPort{want}) {
+		t.Fatal("legacy chain lost its remote settings or fixed port")
+	}
+	changed := groups[0]
+	changed.Bindings = []groupPort{groups[0].Bindings[0], {Port: 9103, Mode: chainRandom}}
+	if _, err := s.saveGroup(changed); err == nil {
+		t.Fatal("saved an overlapping second port")
+	}
+	after, err := s.listGroups()
+	if err != nil || !reflect.DeepEqual(groups, after) {
+		t.Fatal("a rejected port edit modified the database")
+	}
 }
 
 func TestGroupChainValidation(t *testing.T) {
@@ -195,10 +267,7 @@ func TestGroupStorePersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	groups, err := s.listGroups()
-	if err != nil || !reflect.DeepEqual(groups, []proxyGroup{group}) {
-		t.Fatalf("incorrect restored groups: %v", err)
-	}
+	checkStoredGroup(t, s, group)
 	creds, err = s.proxyCredentials()
 	if err != nil || creds.valid("guest", pass) || creds.valid("shared", pass[:80]+"2") || !creds.valid("shared", pass) || !s.checkAdminPassword(admin) {
 		t.Fatalf("incorrect restored credentials: %v", err)
@@ -220,10 +289,7 @@ func TestGroupStorePersistence(t *testing.T) {
 	if id, err := s.saveGroup(group); err != nil || id != group.ID {
 		t.Fatalf("update: id=%d, err=%v", id, err)
 	}
-	groups, err = s.listGroups()
-	if err != nil || !reflect.DeepEqual(groups, []proxyGroup{group}) {
-		t.Fatalf("incorrect updated groups: %v", err)
-	}
+	checkStoredGroup(t, s, group)
 	if err := s.deleteGroup(group.ID); err != nil {
 		t.Fatal(err)
 	}

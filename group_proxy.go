@@ -13,6 +13,7 @@ import (
 	stdhttp "net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,10 +65,24 @@ func checkGroupPeer(conn net.Conn, host string) error {
 // A selector may address only the receiving listener's own local nodes.
 func selectedGroupRoute(g proxyGroup, next func() uint64, selector []string) (proxyGroup, uint64, bool) {
 	if len(selector) == 0 {
-		if g.Chain == nil {
-			return g, next(), true
+		if g.Chain != nil {
+			return g, 0, true
 		}
-		return g, 0, true
+		if len(g.Upstreams) == 0 {
+			return g, 0, false
+		}
+		switch g.policy.Mode {
+		case chainFixed:
+			i := slices.Index(g.NodeIDs, g.policy.FixedNodeID)
+			if i < 0 || i >= len(g.Upstreams) {
+				return g, 0, false
+			}
+			g.Upstreams = g.Upstreams[i : i+1]
+			return g, 0, true
+		case chainRandom:
+			return g, uint64(rand.Intn(len(g.Upstreams))), true
+		}
+		return g, next(), true
 	}
 	if len(selector) != 1 || g.Chain != nil || g.ID <= 0 || len(g.Upstreams) == 0 {
 		return g, 0, false
@@ -75,6 +90,22 @@ func selectedGroupRoute(g proxyGroup, next func() uint64, selector []string) (pr
 	fields := strings.Fields(selector[0])
 	if len(fields) < 2 || fields[0] != strconv.FormatInt(g.ID, 10) {
 		return g, 0, false
+	}
+	// A peer can narrow a pool to one node, but cannot broaden a fixed port.
+	if g.policy.Mode == chainFixed {
+		i := slices.Index(g.NodeIDs, g.policy.FixedNodeID)
+		if i < 0 || i >= len(g.Upstreams) {
+			return g, 0, false
+		}
+		valid := (fields[1] == chainRoundRobin || fields[1] == chainRandom) && len(fields) == 2
+		if fields[1] == chainFixed && len(fields) == 3 {
+			nodes := groupCatalogNodes(g)
+			valid = i < len(nodes) && nodes[i].ID == fields[2]
+		}
+		if valid {
+			g.Upstreams = g.Upstreams[i : i+1]
+		}
+		return g, 0, valid
 	}
 	switch fields[1] {
 	case "round_robin":

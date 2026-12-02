@@ -8,6 +8,7 @@ require (
 	github.com/cyfdecyf/leakybuf v0.0.0-20140618011800-ffae040843be
 	github.com/shadowsocks/shadowsocks-go v0.0.0-20200409064450-3e585ff90601
 	golang.org/x/crypto v0.0.0-20220817201139-bc19a97f63c8
+	golang.org/x/text v0.22.0
 	modernc.org/sqlite v1.34.5
 )
 

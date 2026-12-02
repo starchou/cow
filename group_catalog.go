@@ -11,6 +11,7 @@ import (
 	"io"
 	stdhttp "net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -24,10 +25,18 @@ type catalogNode struct {
 }
 
 type catalogGroup struct {
-	ID    int64         `json:"id"`
-	Name  string        `json:"name"`
-	Port  int           `json:"port"`
-	Nodes []catalogNode `json:"nodes"`
+	ID       int64            `json:"id"`
+	Name     string           `json:"name"`
+	Port     int              `json:"port"`
+	Nodes    []catalogNode    `json:"nodes"`
+	Tags     []string         `json:"tags,omitempty"`
+	Bindings []catalogBinding `json:"bindings,omitempty"`
+}
+
+type catalogBinding struct {
+	Port  int          `json:"port"`
+	Mode  string       `json:"mode"`
+	Fixed *catalogNode `json:"fixed,omitempty"`
 }
 
 type groupCatalog struct {
@@ -68,9 +77,35 @@ func serveGroupCatalog(w stdhttp.ResponseWriter, m *groupManager) {
 	}
 	catalog := groupCatalog{Version: 1, Groups: make([]catalogGroup, 0, len(groups))}
 	for _, g := range groups {
-		if nodes := groupCatalogNodes(g); len(nodes) != 0 {
-			catalog.Groups = append(catalog.Groups, catalogGroup{ID: g.ID, Name: g.Name, Port: g.Port, Nodes: nodes})
+		nodes := groupCatalogNodes(g)
+		if len(nodes) == 0 {
+			continue
 		}
+		entry := catalogGroup{ID: g.ID, Name: g.Name, Port: g.Port, Nodes: nodes, Tags: g.Tags}
+		for _, p := range g.Bindings {
+			b := catalogBinding{Port: p.Port, Mode: p.Mode}
+			if p.Mode == chainFixed {
+				i := slices.Index(g.NodeIDs, p.FixedNodeID)
+				if i < 0 || i >= len(nodes) {
+					stdhttp.Error(w, "固定端口引用的节点不存在", stdhttp.StatusInternalServerError)
+					return
+				}
+				b.Fixed = &nodes[i]
+			}
+			entry.Bindings = append(entry.Bindings, b)
+		}
+		// Older peers see one entry per group. Prefer a port that can reach
+		// the entire pool, or advertise just the primary port's fixed exit.
+		if entry.Bindings[0].Fixed != nil {
+			entry.Nodes = []catalogNode{*entry.Bindings[0].Fixed}
+			for _, b := range entry.Bindings {
+				if b.Fixed == nil {
+					entry.Port, entry.Nodes = b.Port, nodes
+					break
+				}
+			}
+		}
+		catalog.Groups = append(catalog.Groups, entry)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(catalog)
@@ -124,7 +159,22 @@ func discoverGroupCatalog(ctx context.Context, apiURL, password string) ([]catal
 	if err := json.Unmarshal(data, &catalog); err != nil || !catalog.valid() {
 		return nil, errors.New("远端返回的分组目录无效，请确认 B 支持此 API")
 	}
-	return catalog.Groups, nil
+	var choices []catalogGroup
+	for _, g := range catalog.Groups {
+		if len(g.Bindings) == 0 {
+			choices = append(choices, g)
+			continue
+		}
+		for _, b := range g.Bindings {
+			entry := g
+			entry.Port, entry.Bindings = b.Port, nil
+			if b.Fixed != nil {
+				entry.Nodes = []catalogNode{*b.Fixed}
+			}
+			choices = append(choices, entry)
+		}
+	}
+	return choices, nil
 }
 
 func (c groupCatalog) valid() bool {
@@ -138,14 +188,42 @@ func (c groupCatalog) valid() bool {
 		if !validGroupName(g.Name) || names[g.Name] || g.ID <= 0 || ids[g.ID] || g.Port < 1 || g.Port > 65535 || ports[g.Port] || len(g.Nodes) == 0 {
 			return false
 		}
-		ids[g.ID], ports[g.Port], names[g.Name] = true, true, true
+		ids[g.ID], names[g.Name] = true, true
+		if len(g.Bindings) == 0 {
+			ports[g.Port] = true
+		}
+		for _, b := range g.Bindings {
+			if ports[b.Port] || b.Port < 1 || b.Port > 65535 {
+				return false
+			}
+			ports[b.Port] = true
+			switch b.Mode {
+			case chainFixed:
+				if b.Fixed == nil || !b.Fixed.valid() {
+					return false
+				}
+			case chainRoundRobin, chainRandom:
+				if b.Fixed != nil {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		if !ports[g.Port] {
+			return false
+		}
 		nodes := make(map[string]bool)
 		for _, n := range g.Nodes {
-			if !chainNodeIDPattern.MatchString(n.ID) || nodes[n.ID] || n.Label == "" || strings.IndexFunc(n.Label, unicode.IsControl) >= 0 {
+			if !n.valid() || nodes[n.ID] {
 				return false
 			}
 			nodes[n.ID] = true
 		}
 	}
 	return true
+}
+
+func (n catalogNode) valid() bool {
+	return chainNodeIDPattern.MatchString(n.ID) && n.Label != "" && strings.IndexFunc(n.Label, unicode.IsControl) < 0
 }
