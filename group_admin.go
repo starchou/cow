@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
@@ -54,7 +55,7 @@ type groupAdminView struct {
 	View, Title, Message, Token  string
 	Usernames                    []string
 	HasAccounts                  bool
-	Groups                       []proxyGroup
+	Groups                       []groupSummary
 	Group                        proxyGroup
 	Countries                    []groupAdminCountry
 	Bindings                     []groupAdminBinding
@@ -252,15 +253,13 @@ func (a *groupAdmin) accountView() groupAdminView {
 func (a *groupAdmin) findGroup(w nethttp.ResponseWriter, id string) (proxyGroup, bool) {
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err == nil && n > 0 {
-		groups, err := a.manager.listGroups()
-		if err != nil {
+		g, err := a.manager.store.groupByID(n)
+		switch {
+		case err == nil:
+			return g, true
+		case !errors.Is(err, sql.ErrNoRows):
 			groupAdminError(w, 500, "无法读取分组配置，请重试。")
 			return proxyGroup{}, false
-		}
-		for _, g := range groups {
-			if g.ID == n {
-				return g, true
-			}
 		}
 	}
 	groupAdminError(w, 404, "找不到该分组，请重新选择。")
@@ -271,7 +270,7 @@ func (a *groupAdmin) show(w nethttp.ResponseWriter, r *nethttp.Request) {
 	var v groupAdminView
 	switch r.URL.Path {
 	case "/":
-		groups, err := a.manager.listGroups()
+		groups, err := a.manager.store.groupSummaries()
 		if err != nil {
 			groupAdminError(w, 500, "无法读取分组配置，请重试。")
 			return

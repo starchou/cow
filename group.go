@@ -50,6 +50,7 @@ func newGroupManager(store *groupStore, host string) (*groupManager, error) {
 	}
 	m.credentials.Store(&credentials)
 	for _, g := range groups {
+		g.peerNodePositions = lazyPeerNodeIndex(g)
 		for _, b := range g.Bindings {
 			ln, err := m.bind(b.Port)
 			if err != nil {
@@ -60,6 +61,13 @@ func newGroupManager(store *groupStore, host string) (*groupManager, error) {
 		}
 	}
 	return m, nil
+}
+
+func lazyPeerNodeIndex(g proxyGroup) func() map[string]int {
+	if g.Chain != nil {
+		return nil
+	}
+	return sync.OnceValue(func() map[string]int { return indexPeerNodes(g) })
 }
 
 func (g proxyGroup) forPort(b groupPort) proxyGroup {
@@ -193,6 +201,7 @@ func (m *groupManager) saveGroup(g proxyGroup) (int64, error) {
 	saved.Upstreams = append([]string(nil), saved.Upstreams...)
 	saved.Bindings = append([]groupPort(nil), saved.Bindings...)
 	saved.Tags = append([]string(nil), saved.Tags...)
+	saved.peerNodePositions = lazyPeerNodeIndex(saved)
 	for _, b := range saved.Bindings {
 		group := saved.forPort(b)
 		if ln := pending[b.Port]; ln != nil {

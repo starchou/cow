@@ -96,6 +96,9 @@ func TestGroupAdminForms(t *testing.T) {
 	if !strings.Contains(page, "香港") || !strings.Contains(page, "新加坡") || !strings.Contains(page, "待识别") {
 		t.Fatal("node list missing expected regional classifications")
 	}
+	if strings.Count(page, nodeForm.Get("token")) != 2 || strings.Count(page, `formaction="/nodes/delete"`) != 3 {
+		t.Fatal("node actions must share one token alongside the add form and retain each delete button")
+	}
 	nodes, err := store.listNodes()
 	if err != nil || len(nodes) != 3 {
 		t.Fatal("wrong node library", err)

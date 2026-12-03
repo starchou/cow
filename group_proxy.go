@@ -62,6 +62,25 @@ func checkGroupPeer(conn net.Conn, host string) error {
 	return nil
 }
 
+func (g proxyGroup) peerNodePosition(id string) (int, bool) {
+	if g.peerNodePositions != nil {
+		i, ok := g.peerNodePositions()[id]
+		return i, ok
+	}
+	for i, node := range groupCatalogNodes(g) {
+		if node.ID == id {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (g proxyGroup) singleUpstream(i int) proxyGroup {
+	g.Upstreams = g.Upstreams[i : i+1]
+	g.peerNodePositions = nil // The index describes the complete immutable pool.
+	return g
+}
+
 // A selector may address only the receiving listener's own local nodes.
 func selectedGroupRoute(g proxyGroup, next func() uint64, selector []string) (proxyGroup, uint64, bool) {
 	if len(selector) == 0 {
@@ -77,8 +96,7 @@ func selectedGroupRoute(g proxyGroup, next func() uint64, selector []string) (pr
 			if i < 0 || i >= len(g.Upstreams) {
 				return g, 0, false
 			}
-			g.Upstreams = g.Upstreams[i : i+1]
-			return g, 0, true
+			return g.singleUpstream(i), 0, true
 		case chainRandom:
 			return g, uint64(rand.Intn(len(g.Upstreams))), true
 		}
@@ -99,13 +117,13 @@ func selectedGroupRoute(g proxyGroup, next func() uint64, selector []string) (pr
 		}
 		valid := (fields[1] == chainRoundRobin || fields[1] == chainRandom) && len(fields) == 2
 		if fields[1] == chainFixed && len(fields) == 3 {
-			nodes := groupCatalogNodes(g)
-			valid = i < len(nodes) && nodes[i].ID == fields[2]
+			peerPosition, found := g.peerNodePosition(fields[2])
+			valid = found && peerPosition == i
 		}
 		if valid {
-			g.Upstreams = g.Upstreams[i : i+1]
+			return g.singleUpstream(i), 0, true
 		}
-		return g, 0, valid
+		return g, 0, false
 	}
 	switch fields[1] {
 	case "round_robin":
@@ -118,11 +136,8 @@ func selectedGroupRoute(g proxyGroup, next func() uint64, selector []string) (pr
 		}
 	case "fixed":
 		if len(fields) == 3 {
-			for i, n := range groupCatalogNodes(g) {
-				if n.ID == fields[2] {
-					g.Upstreams = g.Upstreams[i : i+1]
-					return g, 0, true
-				}
+			if i, ok := g.peerNodePosition(fields[2]); ok {
+				return g.singleUpstream(i), 0, true
 			}
 		}
 	}

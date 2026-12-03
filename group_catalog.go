@@ -68,6 +68,20 @@ func groupCatalogNodes(g proxyGroup) []catalogNode {
 	return nodes
 }
 
+// The index and the published catalog use identical IDs, including separate
+// IDs for repeated copies of the same legacy upstream URL.
+func indexPeerNodes(g proxyGroup) map[string]int {
+	nodes := groupCatalogNodes(g)
+	if len(nodes) == 0 {
+		return nil
+	}
+	positions := make(map[string]int, len(nodes))
+	for i, n := range nodes {
+		positions[n.ID] = i
+	}
+	return positions
+}
+
 // The admin handler authenticates the request before dispatching here.
 func serveGroupCatalog(w stdhttp.ResponseWriter, m *groupManager) {
 	groups, err := m.listGroups()

@@ -65,24 +65,30 @@ func (a *groupAdmin) loadNodeChoices(v *groupAdminView) error {
 		return nodes[i].Country < nodes[j].Country
 	})
 	var countries []groupAdminCountry
-	routes := []groupAdminRegion{{Name: "已选节点", Options: []groupAdminOption{
-		{Key: chainRoundRobin, Value: chainRoundRobin, Label: "轮询"},
-		{Key: chainRandom, Value: chainRandom, Label: "随机"},
-	}}}
 	for _, n := range nodes {
 		country := n.CountryName()
 		if len(countries) == 0 || countries[len(countries)-1].Name != country {
 			countries = append(countries, groupAdminCountry{Name: country})
-			routes = append(routes, groupAdminRegion{Name: country})
 		}
 		last := &countries[len(countries)-1]
-		address := n.Address()
-		last.Nodes = append(last.Nodes, groupAdminNode{n.ID, address, selected[n.ID]})
-		lastRoute := &routes[len(routes)-1]
-		value := "fixed:" + strconv.FormatInt(n.ID, 10)
-		lastRoute.Options = append(lastRoute.Options, groupAdminOption{Key: value, Value: value, Label: fmt.Sprintf("固定 · #%d · %s", n.ID, address)})
+		last.Nodes = append(last.Nodes, groupAdminNode{n.ID, n.Address(), selected[n.ID]})
 	}
-	v.Countries, v.Routes = countries, routes
+	v.Countries = countries
+	if v.View == "nodes" {
+		return nil
+	}
+	v.Routes = []groupAdminRegion{{Name: "已选节点", Options: []groupAdminOption{
+		{Key: chainRoundRobin, Value: chainRoundRobin, Label: "轮询"},
+		{Key: chainRandom, Value: chainRandom, Label: "随机"},
+	}}}
+	for _, country := range countries {
+		region := groupAdminRegion{Name: country.Name, Options: make([]groupAdminOption, 0, len(country.Nodes))}
+		for _, n := range country.Nodes {
+			value := "fixed:" + strconv.FormatInt(n.ID, 10)
+			region.Options = append(region.Options, groupAdminOption{Key: value, Value: value, Label: fmt.Sprintf("固定 · #%d · %s", n.ID, n.Address)})
+		}
+		v.Routes = append(v.Routes, region)
+	}
 	return nil
 }
 

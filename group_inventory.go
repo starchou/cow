@@ -165,40 +165,92 @@ func validateProxyGroup(g proxyGroup) error {
 	return nil
 }
 
+const storedGroupBindings = `(SELECT json_group_array(json(config)) FROM (
+	SELECT config FROM group_ports WHERE group_id=g.id ORDER BY position))`
+
+const selectGroupDetails = `SELECT g.id, g.name, g.port, g.upstreams,
+	(SELECT json_group_array(json_object('id',node_id,'url',url)) FROM (
+		SELECT m.node_id, n.url FROM group_node_members m JOIN group_nodes n ON n.id=m.node_id
+		WHERE m.group_id=g.id ORDER BY m.position)), ` + storedGroupBindings + ` FROM proxy_groups g`
+
+// Both *sql.Row and *sql.Rows expose Scan, so single-group reads run the
+// same decoding and validation as startup and catalog reads.
+func scanGroup(row interface{ Scan(...any) error }) (proxyGroup, error) {
+	var g proxyGroup
+	var definition, members, bindings []byte
+	if err := row.Scan(&g.ID, &g.Name, &g.Port, &definition, &members, &bindings); err != nil {
+		return g, err
+	}
+	var d groupDefinition
+	var nodes []struct {
+		ID  int64
+		URL string
+	}
+	if json.Unmarshal(definition, &d) != nil || json.Unmarshal(members, &nodes) != nil || json.Unmarshal(bindings, &g.Bindings) != nil || len(g.Bindings) == 0 || g.Port != g.Bindings[0].Port {
+		return g, fmt.Errorf("分组 %d 的节点或端口配置无法读取", g.ID)
+	}
+	g.Tags, g.Chain = d.Tags, d.Chain
+	if len(nodes) != 0 {
+		g.NodeIDs = make([]int64, len(nodes))
+		g.Upstreams = make([]string, len(nodes))
+		for i, n := range nodes {
+			g.NodeIDs[i], g.Upstreams[i] = n.ID, n.URL
+		}
+	}
+	if err := validateProxyGroup(g); err != nil {
+		return g, fmt.Errorf("分组 %d：%w", g.ID, err)
+	}
+	return g, nil
+}
+
+func (s *groupStore) groupByID(id int64) (proxyGroup, error) {
+	return scanGroup(s.db.QueryRow(selectGroupDetails+" WHERE g.id=?", id))
+}
+
 func (s *groupStore) listGroups() ([]proxyGroup, error) {
-	rows, err := s.db.Query(`SELECT g.id, g.name, g.port, g.upstreams,
-		(SELECT json_group_array(json_object('id',node_id,'url',url)) FROM (
-			SELECT m.node_id, n.url FROM group_node_members m JOIN group_nodes n ON n.id=m.node_id
-			WHERE m.group_id=g.id ORDER BY m.position)),
-		(SELECT json_group_array(json(config)) FROM (
-			SELECT config FROM group_ports WHERE group_id=g.id ORDER BY position))
-		FROM proxy_groups g ORDER BY g.id`)
+	rows, err := s.db.Query(selectGroupDetails + " ORDER BY g.id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var groups []proxyGroup
 	for rows.Next() {
-		var g proxyGroup
-		var definition, members, bindings []byte
-		if err := rows.Scan(&g.ID, &g.Name, &g.Port, &definition, &members, &bindings); err != nil {
+		g, err := scanGroup(rows)
+		if err != nil {
 			return nil, err
 		}
-		var d groupDefinition
-		var nodes []struct {
-			ID  int64
-			URL string
+		groups = append(groups, g)
+	}
+	return groups, rows.Err()
+}
+
+type groupSummary struct {
+	ID                int64
+	Name, RemoteGroup string
+	Port, NodeCount   int
+	Tags              []string
+	Bindings          []groupPort
+}
+
+func (s *groupStore) groupSummaries() ([]groupSummary, error) {
+	rows, err := s.db.Query(`SELECT g.id, g.name, g.port,
+		COALESCE(json_extract(g.upstreams, '$.tags'), '[]'),
+		COALESCE(json_extract(g.upstreams, '$.chain.group_name'), ''),
+		(SELECT count(*) FROM group_node_members WHERE group_id=g.id),
+		` + storedGroupBindings + ` FROM proxy_groups g ORDER BY g.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var groups []groupSummary
+	for rows.Next() {
+		var g groupSummary
+		var tags, bindings []byte
+		if err := rows.Scan(&g.ID, &g.Name, &g.Port, &tags, &g.RemoteGroup, &g.NodeCount, &bindings); err != nil {
+			return nil, err
 		}
-		if json.Unmarshal(definition, &d) != nil || json.Unmarshal(members, &nodes) != nil || json.Unmarshal(bindings, &g.Bindings) != nil || len(g.Bindings) == 0 || g.Port != g.Bindings[0].Port {
-			return nil, fmt.Errorf("分组 %d 的节点或端口配置无法读取", g.ID)
-		}
-		g.Tags, g.Chain = d.Tags, d.Chain
-		for _, n := range nodes {
-			g.NodeIDs = append(g.NodeIDs, n.ID)
-			g.Upstreams = append(g.Upstreams, n.URL)
-		}
-		if err := validateProxyGroup(g); err != nil {
-			return nil, fmt.Errorf("分组 %d：%w", g.ID, err)
+		if json.Unmarshal(tags, &g.Tags) != nil || json.Unmarshal(bindings, &g.Bindings) != nil || len(g.Bindings) == 0 || g.Bindings[0].Port != g.Port {
+			return nil, fmt.Errorf("分组 %d 的标签或端口配置无法读取", g.ID)
 		}
 		groups = append(groups, g)
 	}

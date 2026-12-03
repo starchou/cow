@@ -154,6 +154,24 @@ func TestInventoryImportsExistingChainAndSharedNodes(t *testing.T) {
 	if !reflect.DeepEqual(groups[2].Chain, &chain) || !reflect.DeepEqual(groups[2].Bindings, []groupPort{want}) {
 		t.Fatal("legacy chain lost its remote settings or fixed port")
 	}
+	summaries, err := s.groupSummaries()
+	if err != nil || len(summaries) != len(groups) {
+		t.Fatalf("group overview: %v", err)
+	}
+	for i, g := range groups {
+		item := summaries[i]
+		remote := ""
+		if g.Chain != nil {
+			remote = g.Chain.GroupName
+		}
+		if item.ID != g.ID || item.Name != g.Name || item.NodeCount != len(g.Upstreams) || item.RemoteGroup != remote || !reflect.DeepEqual(item.Bindings, g.Bindings) {
+			t.Fatalf("overview does not match group %d", g.ID)
+		}
+		detail, err := s.groupByID(g.ID)
+		if err != nil || !reflect.DeepEqual(detail, g) {
+			t.Fatalf("incomplete settings for group %d: %v", g.ID, err)
+		}
+	}
 	changed := groups[0]
 	changed.Bindings = []groupPort{groups[0].Bindings[0], {Port: 9103, Mode: chainRandom}}
 	if _, err := s.saveGroup(changed); err == nil {

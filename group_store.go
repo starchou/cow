@@ -30,6 +30,9 @@ type proxyGroup struct {
 	Bindings  []groupPort
 	policy    groupPort
 	nodeKey   *[32]byte // supplied by the listener, never part of a saved group
+
+	// Built on first use and shared by the listeners of this configuration.
+	peerNodePositions func() map[string]int
 }
 
 type groupChain struct {
