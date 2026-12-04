@@ -362,6 +362,14 @@ func validGroupName(name string) bool {
 	return name != "" && name == strings.TrimSpace(name) && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
+func isSOCKS5Scheme(scheme string) bool {
+	return scheme == "socks5" || scheme == "socks5h"
+}
+
+func isNodeProxyScheme(scheme string) bool {
+	return scheme == "http" || isSOCKS5Scheme(scheme)
+}
+
 func (c *groupChain) validate() error {
 	if err := validateChainAPIURL(c.APIURL); err != nil {
 		return err
@@ -383,7 +391,7 @@ func (c *groupChain) validate() error {
 		}
 		if c.NodeLabel != "" {
 			u, err := url.Parse(c.NodeLabel)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "socks5") || u.Host == "" || c.NodeLabel != u.Scheme+"://"+u.Host {
+			if err != nil || !isNodeProxyScheme(u.Scheme) || u.Host == "" || c.NodeLabel != u.Scheme+"://"+u.Host {
 				return errors.New("节点标签只能包含代理协议和地址")
 			}
 		}
@@ -395,8 +403,8 @@ func (c *groupChain) validate() error {
 
 func validateUpstream(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "socks5") || (u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(raw, "?#") {
-		return errors.New("需填写 HTTP 或 SOCKS5 代理地址")
+	if err != nil || !isNodeProxyScheme(u.Scheme) || (u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(raw, "?#") {
+		return errors.New("请输入有效的 http://、socks5:// 或 socks5h:// 代理地址")
 	}
 	host, port, err := net.SplitHostPort(u.Host)
 	n, numErr := strconv.Atoi(port)
@@ -408,7 +416,7 @@ func validateUpstream(raw string) error {
 	}
 	user := u.User.Username()
 	pass, _ := u.User.Password()
-	if u.Scheme == "socks5" && (len(user) < 1 || len(user) > 255 || len(pass) < 1 || len(pass) > 255) {
+	if isSOCKS5Scheme(u.Scheme) && (len(user) < 1 || len(user) > 255 || len(pass) < 1 || len(pass) > 255) {
 		return errors.New("SOCKS5 上游的账号和密码须为 1 至 255 个字节")
 	}
 	if u.Scheme == "http" && !validBasicLogin(user, pass) {

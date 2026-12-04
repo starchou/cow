@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	version               = "1.0.10"
+	version               = "1.0.11"
 	defaultListenAddr     = "127.0.0.1:7777"
 	defaultEstimateTarget = "example.com"
 )

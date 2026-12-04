@@ -1,3 +1,7 @@
+1.0.11 (2026-12-04)
+    * Support socks5h:// upstreams in region groups, exit-country detection, and chained routes
+    * Keep socks5:// and socks5h:// as separate node identities for fixed routes
+
 1.0.10 (2026-12-03)
     * Load group summaries and individual group settings without scanning all upstreams
     * Cache fixed-node lookups for each published group configuration

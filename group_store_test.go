@@ -355,7 +355,24 @@ func TestGroupAdminPasswordOnRestart(t *testing.T) {
 }
 
 func TestGroupStoreUpstreamValidation(t *testing.T) {
-	for _, raw := range []string{"socks5://u%3Av:password@localhost:1080", "http://name:@localhost:8000", "http://name:" + strings.Repeat("s", 256) + "@localhost:8000"} {
+	for _, scheme := range []string{"socks5", "socks5h"} {
+		for _, tc := range []struct {
+			credentials string
+			valid       bool
+		}{
+			{"u%3Av:p%40ss%2Fword", true},
+			{strings.Repeat("u", 255) + ":" + strings.Repeat("p", 255), true},
+			{"user:", false}, {":privatepass", false},
+			{strings.Repeat("u", 256) + ":privatepass", false},
+			{"user:" + strings.Repeat("p", 256), false},
+		} {
+			err := validateUpstream(scheme + "://" + tc.credentials + "@localhost:1080")
+			if (err == nil) != tc.valid || (err != nil && strings.Contains(err.Error(), "privatepass")) {
+				t.Fatalf("%s credential validation, want accepted=%t, got %v", scheme, tc.valid, err)
+			}
+		}
+	}
+	for _, raw := range []string{"http://name:@localhost:8000", "http://name:" + strings.Repeat("s", 256) + "@localhost:8000"} {
 		if err := validateProxyGroup(proxyGroup{Name: "美国", Port: 10000, Upstreams: []string{raw}}); err != nil {
 			t.Fatalf("rejected valid upstream credentials: %v", err)
 		}

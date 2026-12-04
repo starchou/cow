@@ -24,10 +24,11 @@ groupAdminPassword = 替换为自己的后台密码
 3. 在「代理节点」添加上游，每个节点填写一个 HTTP 或 SOCKS5 URL。COW 会通过该代理请求 Cloudflare，用响应中的 `loc` 把节点归入对应的国家或地区。识别失败时保留为「待识别」，可在节点列表重新检测。[Cloudflare 出口信息接口](https://www.cloudflare.com/cdn-cgi/trace)
 4. 在「地区分组」新增或编辑分组，从节点库勾选一个或多个节点，并按需添加标签，例如「亚洲」「备用」。同一节点可以被多个分组使用。
 
-节点地址示例：
+`socks5://` 和 `socks5h://` 都使用 SOCKS5 握手，目标是域名时交给上游解析。即使账号、主机和端口相同，不同协议前缀也会保存为独立节点，可分别勾选或固定。
 
 ```text
 socks5://upstream-user:upstream-password@hk1.example:1080
+socks5h://upstream-user:upstream-password@hk1.example:1080
 http://hk2.example:3128
 ```
 

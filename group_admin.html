@@ -46,7 +46,7 @@ fieldset{border:0;min-width:0;padding:0;margin:0}legend{font-weight:650;padding:
 {{else if eq .View "nodes"}}
   <div class="panel nodes-page"><form class="form" method="post" action="/nodes/add">
     <input type="hidden" name="token" value="{{.Token}}">
-    <div><label for="raw">上游代理地址</label><input id="raw" name="raw" autocomplete="off" spellcheck="false" required aria-describedby="node-format" placeholder="socks5://user:pass@host:1080"><p class="hint" id="node-format">支持 HTTP 和 SOCKS5。添加时通过节点检测出口所在国家或地区。</p></div>
+    <div><label for="raw">上游代理地址</label><input id="raw" name="raw" autocomplete="off" spellcheck="false" required aria-describedby="node-format" placeholder="socks5://user:pass@host:1080"><p class="hint" id="node-format">支持 http://、socks5:// 和 socks5h://。添加时通过节点检测出口所在国家或地区。</p></div>
     <div><button>添加节点</button></div>
   </form>
   {{if .Countries}}<form method="post" action="/nodes/refresh"><input type="hidden" name="token" value="{{.Token}}">

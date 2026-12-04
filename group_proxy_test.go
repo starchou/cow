@@ -127,8 +127,11 @@ func TestGroupProxyProtocols(t *testing.T) {
 	up, _ := url.Parse(parent.URL)
 	up.User = url.UserPassword("parent", "p@ss")
 	nested := startGroupProxyTest(t, "nested", "secret", up.String())
-	socksParent := (&url.URL{Scheme: "socks5", Host: nested, User: url.UserPassword("nested", "secret")}).String()
-	for scheme, upstream := range map[string]string{"http": up.String(), "socks5": socksParent} {
+	upstreams := map[string]string{"http": up.String()}
+	for _, scheme := range []string{"socks5", "socks5h"} {
+		upstreams[scheme] = (&url.URL{Scheme: scheme, Host: nested, User: url.UserPassword("nested", "secret")}).String()
+	}
+	for scheme, upstream := range upstreams {
 		t.Run("upstream_"+scheme, func(t *testing.T) {
 			addr := startGroupProxyTest(t, "local", "pw:123", upstream)
 			for _, client := range []string{"http", "socks5"} {
@@ -304,6 +307,9 @@ func TestChainedGroupRoutes(t *testing.T) {
 		t.Cleanup(s.Close)
 		exits = append(exits, s.URL)
 	}
+	// The peer's fixed second exit accepts authenticated SOCKS5h.
+	socksExit := startGroupProxyTest(t, "exit", "se:cret", exits[1])
+	exits[1] = (&url.URL{Scheme: "socks5h", Host: socksExit, User: url.UserPassword("exit", "se:cret")}).String()
 	closed := httptest.NewServer(stdhttp.NotFoundHandler())
 	closed.Close()
 	g := proxyGroup{ID: 17, Upstreams: append(exits, closed.URL), nodeKey: new([32]byte)}

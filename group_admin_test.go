@@ -17,7 +17,8 @@ import (
 
 func TestGroupAdminForms(t *testing.T) {
 	const adminPassword = "local-admin-fixture"
-	const upstream = "http://worker:upstream-secret@127.0.0.1:8001"
+	const upstream = "socks5h://worker:upstream-secret@127.0.0.1:8001"
+	const upstreamLabel = "socks5h://127.0.0.1:8001"
 	const socks = "socks5://127.0.0.1:1080"
 	store, err := openGroupStore(filepath.Join(t.TempDir(), "groups.db"), adminPassword)
 	if err != nil {
@@ -133,7 +134,7 @@ func TestGroupAdminForms(t *testing.T) {
 	id := strconv.FormatInt(groups[0].ID, 10)
 	path := "/edit?id=" + id
 	body := request("GET", path, nil, adminPassword, 200).Body.String()
-	if !strings.Contains(body, "http://127.0.0.1:8001") || !strings.Contains(body, socks) {
+	if !strings.Contains(body, upstreamLabel) || !strings.Contains(body, socks) {
 		t.Fatal("missing redacted upstream address")
 	}
 	secondPort := freePort()
@@ -187,7 +188,7 @@ func TestGroupAdminForms(t *testing.T) {
 			t.Fatal("chain per-port selections or tags not saved")
 		}
 		chain := groups[1].Chain
-		if chain.GroupID != groups[0].ID || chain.Port != groups[0].Port || chain.NodeID == "" || chain.Mode != chainFixed || chain.NodeLabel != "http://127.0.0.1:8001" || chain.ProxyHost != "127.0.0.1" || chain.ProxyPassword != "shared-secret" {
+		if chain.GroupID != groups[0].ID || chain.Port != groups[0].Port || chain.NodeID == "" || chain.Mode != chainFixed || chain.NodeLabel != upstreamLabel || chain.ProxyHost != "127.0.0.1" || chain.ProxyPassword != "shared-secret" {
 			t.Fatal("saved chain does not match the discovered choice")
 		}
 		form.Set("id", strconv.FormatInt(groups[1].ID, 10))

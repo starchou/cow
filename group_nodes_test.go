@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,57 @@ func TestManagedNodeLifecycle(t *testing.T) {
 	}
 }
 
+func TestManagedNodeProtocolIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "protocols.sqlite3")
+	s, err := openGroupStore(path, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.countryProbe = func(context.Context, string) (string, error) { return "SG", nil }
+	var nodes []managedNode
+	g := proxyGroup{Name: "新加坡"}
+	for i, scheme := range []string{"socks5", "socks5h", "http"} {
+		raw := scheme + "://user:secret@127.0.0.1:1080"
+		n, err := s.addNode(context.Background(), raw)
+		if err != nil || n.URL != raw || n.Address() != scheme+"://127.0.0.1:1080" || slices.Contains(g.NodeIDs, n.ID) {
+			t.Fatalf("%s did not retain its own node identity and display address: %v", scheme, err)
+		}
+		if _, err := s.addNode(context.Background(), raw); err == nil {
+			t.Fatalf("%s accepted an exact duplicate", scheme)
+		}
+		nodes = append(nodes, n)
+		g.NodeIDs = append(g.NodeIDs, n.ID)
+		g.Bindings = append(g.Bindings, groupPort{Port: 9100 + i, Mode: chainFixed, FixedNodeID: n.ID})
+	}
+	id, err := s.saveGroup(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = openGroupStore(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	stored, err := s.listNodes()
+	if err != nil || !slices.Equal(stored, nodes) {
+		t.Fatalf("node identities changed on restart: %v", err)
+	}
+	saved, err := s.groupByID(id)
+	if err != nil || !slices.Equal(saved.Bindings, g.Bindings) {
+		t.Fatalf("fixed policies changed on restart: %v", err)
+	}
+	for i, b := range saved.Bindings {
+		route, _, ok := selectedGroupRoute(saved.forPort(b), nil, nil)
+		if !ok || len(route.Upstreams) != 1 || route.Upstreams[0] != nodes[i].URL {
+			t.Fatalf("port %d selected the wrong protocol", b.Port)
+		}
+	}
+}
+
 func TestNodeCountryThroughProxy(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("HTTP_PROXY", "http://bad.invalid:9876")
@@ -125,7 +177,7 @@ func TestNodeCountryThroughProxy(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(origin.Certificate())
 	used := make(chan struct{}, 20)
-	gateway := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+	gateway := httptest.NewUnstartedServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		token := base64.StdEncoding.EncodeToString([]byte("gateway:secret"))
 		if r.Method != "CONNECT" || r.Host != origin.Listener.Addr().String() || r.Header.Get("Proxy-Authorization") != "Basic "+token {
 			w.WriteHeader(stdhttp.StatusProxyAuthRequired)
@@ -151,13 +203,17 @@ func TestNodeCountryThroughProxy(t *testing.T) {
 		c.Close()
 		<-done
 	}))
+	gateway.Config.ReadHeaderTimeout = time.Second
+	gateway.Start()
 	t.Cleanup(gateway.Close)
 	hp, _ := url.Parse(gateway.URL)
 	hp.User = url.UserPassword("gateway", "secret")
 	socks := startGroupProxyTest(t, "socks-user", "socks:password", hp.String())
-	sp := (&url.URL{Scheme: "socks5", Host: socks, User: url.UserPassword("socks-user", "socks:password")}).String()
+	sp := &url.URL{Scheme: "socks5", Host: socks, User: url.UserPassword("socks-user", "socks:password")}
+	sph := *sp
+	sph.Scheme = "socks5h"
 	target := origin.URL + "/cdn-cgi/trace"
-	for _, proxy := range []string{hp.String(), sp} {
+	for _, proxy := range []string{hp.String(), sp.String(), sph.String()} {
 		if c, err := probeNodeCountryAt(ctx, proxy, target, roots); err != nil || c != "SG" {
 			t.Fatalf("verified TLS trace through node: %q, %v", c, err)
 		}
@@ -167,10 +223,17 @@ func TestNodeCountryThroughProxy(t *testing.T) {
 			t.Fatal("probe bypassed the configured proxy")
 		}
 	}
-	for _, unauthorized := range []string{gateway.URL, "socks5://socks-user:wrong@" + socks} {
+	for _, unauthorized := range []string{gateway.URL, "socks5://socks-user:wrong@" + socks, "socks5h://socks-user:wrong@" + socks} {
 		if c, err := probeNodeCountryAt(ctx, unauthorized, target, roots); c != "" || !errors.Is(err, errNodeCountry) {
 			t.Fatal("node detection bypassed upstream authentication")
 		}
+	}
+	// The SOCKS fixture also speaks HTTP. The same working HTTP-only endpoint
+	// must fail when labeled socks5h, even with the right HTTP credentials.
+	httpOnly := *hp
+	httpOnly.Scheme = "socks5h"
+	if country, err := probeNodeCountryAt(ctx, httpOnly.String(), target, roots); country != "" || !errors.Is(err, errNodeCountry) {
+		t.Fatal("socks5h country detection fell back to HTTP CONNECT")
 	}
 	for _, item := range []struct {
 		path  string

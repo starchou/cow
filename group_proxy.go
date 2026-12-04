@@ -355,7 +355,7 @@ func openGroupStream(ctx context.Context, g proxyGroup, next func() uint64, sele
 	for i := range upstreams {
 		idx := (first%uint64(len(upstreams)) + uint64(i)) % uint64(len(upstreams))
 		parent, err := url.Parse(upstreams[idx])
-		if err != nil || parent.Host == "" || (parent.Scheme != "http" && parent.Scheme != "socks5") {
+		if err != nil || parent.Host == "" || !isNodeProxyScheme(parent.Scheme) {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -369,7 +369,7 @@ func openGroupStream(ctx context.Context, g proxyGroup, next func() uint64, sele
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
 		conn.SetDeadline(time.Now().Add(groupHandshakeTimeout))
 		var upstream net.Conn = conn
-		if parent.Scheme == "socks5" {
+		if isSOCKS5Scheme(parent.Scheme) {
 			pass, _ := parent.User.Password()
 			sp := newSocksParentAuth(parent.Host, parent.User.Username(), pass)
 			err = sp.handshake(conn, &URL{Host: host, Port: port, HostPort: target})

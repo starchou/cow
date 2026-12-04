@@ -205,7 +205,7 @@ func (a *groupAdmin) chainOptions(token, api string, catalog []catalogGroup) []g
 				label += node.ID[:8]
 				// Our catalog labels are proxy URLs. Retain only the scheme and
 				// authority even when a remote implementation includes userinfo.
-				if u, err := url.Parse(node.Label); err == nil && (u.Scheme == "socks5" || u.Scheme == "http") && u.Host != "" {
+				if u, err := url.Parse(node.Label); err == nil && isNodeProxyScheme(u.Scheme) && u.Host != "" {
 					c.NodeLabel = u.Scheme + "://" + u.Host
 					label += " · " + c.NodeLabel
 				}
